@@ -22,11 +22,11 @@ SharedMeric::SharedMeric()
 
 		if (Meric::DEBUG)
 		{
-			_storeList.push_back(new TimeEnergyStore(Meric::SAMPLES != 0.0));
+			_storeList.push_back(new TimeEnergyStore(Meric::SAMPLES));
 		}
 		else
 		{
-			_storeList.push_back(new SamplesStore<HDEEM>(Meric::SAMPLES != 0.0));
+			_storeList.push_back(new SamplesStore<HDEEM>(Meric::SAMPLES));
 		}
 	}
 	else if (std::find(MONITORS.begin(), MONITORS.end(), MODE_HDEEM_COUNTERS) != MONITORS.end())
@@ -36,7 +36,7 @@ SharedMeric::SharedMeric()
 
 		if (Meric::DEBUG)
 		{
-			_storeList.push_back(new TimeEnergyStore(Meric::SAMPLES != 0.0));
+			_storeList.push_back(new TimeEnergyStore(Meric::SAMPLES));
 		}
 		else
 		{
@@ -46,44 +46,75 @@ SharedMeric::SharedMeric()
 
 	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_RAPL) != MONITORS.end())
 	{
-		_storeList.push_back(new CountersStore<RAPL, RAPL::CounterValue_t, double>());
-		_storeList.push_back(new SamplesStore<RAPL>(Meric::SAMPLES != 0.0));
+		if (Meric::SAMPLES)
+		{
+			_storeList.push_back(new SamplesStore<RAPL>(Meric::SAMPLES));
+		}
+		else
+		{
+			_storeList.push_back(new CountersStore<RAPL, RAPL::CounterValue_t, double>());
+		}
 	}
+
 	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_OCC) != MONITORS.end())
 	{
 		_storeList.push_back(new CountersStore<OCC, uint64_t, uint64_t>());
 	}
+
 	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_NVML) != MONITORS.end())
 	{
-		_storeList.push_back(new CountersStore<NVML, unsigned long long, double>());
-		_storeList.push_back(new SamplesStore<NVML>(Meric::SAMPLES != 0.0));
+		if (Meric::SAMPLES)
+		{
+			_storeList.push_back(new SamplesStore<NVML>(Meric::SAMPLES));
+		}
+		else
+		{
+			_storeList.push_back(new CountersStore<NVML, unsigned long long, double>());
+		}
+	}
+	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_PDU) != MONITORS.end())
+	{
+#ifdef HAVE_E4_PDU // needed to distinct future pdus
+		if (Meric::SAMPLES)
+			_storeList.push_back(new SamplesStore<E4>(Meric::SAMPLES));
+		else
+			_storeList.push_back(new CountersStore<E4, unsigned long long, double>());
+#endif
 	}
 	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_ROCM) != MONITORS.end())
 	{
 		_storeList.push_back(new CountersStore<ROCM, uint64_t, double>());
 	}
+
 	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_HWMON) != MONITORS.end())
 	{
-		_storeList.push_back(new CountersStore<HWMON, HWMON::CounterValue_t, double>());
-		_storeList.push_back(new SamplesStore<HWMON>(Meric::SAMPLES != 0.0));
+		if (Meric::SAMPLES)
+		{
+			_storeList.push_back(new SamplesStore<HWMON>(Meric::SAMPLES));
+		}
+		else
+		{
+			_storeList.push_back(new CountersStore<HWMON, HWMON::CounterValue_t, double>());
+		}
 	}
+
 	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_JETSON) != MONITORS.end())
 	{
-		_storeList.push_back(new SamplesStore<JETSON>(Meric::SAMPLES != 0.0));
+		_storeList.push_back(new SamplesStore<JETSON>(Meric::SAMPLES));
 	}
 	else if (std::find(MONITORS.begin(), MONITORS.end(), MODE_THUNDER) != MONITORS.end())
 	{
-		_storeList.push_back(new SamplesStore<THUNDER>(Meric::SAMPLES != 0.0));
+		_storeList.push_back(new SamplesStore<THUNDER>(Meric::SAMPLES));
 	}
 	else if (std::find(MONITORS.begin(), MONITORS.end(), MODE_DAVIDE) != MONITORS.end())
 	{
-		_storeList.push_back(new SamplesStore<DAVIDE>(Meric::SAMPLES != 0.0));
+		_storeList.push_back(new SamplesStore<DAVIDE>(Meric::SAMPLES));
 	}
 	else if (std::find(MONITORS.begin(), MONITORS.end(), MODE_A64FX) != MONITORS.end())
 	{
 		_storeList.push_back(new CountersStore<A64FX, unsigned long long int, double>());
 	}
-	
+
 	if (Meric::COUNTERS != "none")
 	{
 		if (Meric::COUNTERS == "perfevent")
@@ -113,11 +144,8 @@ SharedMeric::SharedMeric()
 	{
 		Environment::init(SYS_OTHER, defaultParameter, 0);
 	}
-	
-	for (unsigned int socket=0; socket < Environment::SOCKETS_PER_NODE; socket++)
-	{
-		currentState.socket[socket] = defaultParameter;
-	}
+
+	currentState.socket.assign(Environment::SOCKETS_PER_NODE, defaultParameter);
 
 	m_pAffinityMap.reset(new meric::cpu_affinity_map::CPUAffinityMapShared_t<uint64_t>(
 		Environment::SOCKETS_PER_NODE*Environment::CORES_PER_SOCKET*Environment::THREADS_PER_CORE,
@@ -134,11 +162,11 @@ SharedMeric::SharedMeric()
 		switch(m)
 		{
 		case MODE_RAPL:
-			RAPL::init(Meric::DETAILED);
+			RAPL::init(Meric::DETAILED, Meric::SAMPLING_FREQUENCY);
 			RAPL::start(_startTime, Meric::SAMPLES);
 			break;
 		case MODE_HWMON:
-			HWMON::init(Meric::DETAILED);
+			HWMON::init(Meric::DETAILED, Meric::SAMPLING_FREQUENCY);
 			HWMON::start(_startTime, Meric::SAMPLES);
 			break;
 		case MODE_OCC:
@@ -157,8 +185,14 @@ SharedMeric::SharedMeric()
 		case MODE_A64FX:
 			A64FX::init();
 			break;
+		case MODE_PDU:
+#ifdef HAVE_E4_PDU
+			E4::init(Meric::MERIC_E4MACHINE_TO_MONITOR, Meric::DETAILED, Meric::SAMPLING_FREQUENCY);
+			E4::start(_startTime, Meric::SAMPLES); // TODO: Pass Meric::SAMPLES to specify requested sampling frequency
+#endif
+			break;
 		case MODE_NVML:
-			NVML::start(_startTime, Meric::SAMPLES);
+			NVML::start(_startTime, Meric::SAMPLES, Meric::SAMPLING_FREQUENCY);
 			break;
 		default:
 			break;
@@ -197,7 +231,12 @@ SharedMeric::~SharedMeric()
 	{
 		DAVIDE::close();
 	}
-
+	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_PDU) != MONITORS.end())
+	{
+#ifdef HAVE_E4_PDU
+		E4::close();
+#endif
+	}
 	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_RAPL) != MONITORS.end())
 	{
 		RAPL::close();
@@ -207,7 +246,12 @@ SharedMeric::~SharedMeric()
 	{
 		NVML::close();
 	}
-	
+
+	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_HWMON) != MONITORS.end())
+	{
+		HWMON::close();
+	}
+
 	for(unsigned int i=0;i<_storeList.size(); i++)
 	{
 		delete _storeList[i];

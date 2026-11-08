@@ -7,8 +7,10 @@ INCLUDES_MERIC=
 LIBPATH_MERIC=
 
 
-ifeq ($(FC),ifort)
+ifneq ($(filter ifort ifx pgfortran nvfortran,$(FC)),)
 	FORTFLAGS=-module
+else ifneq ($(filter nagfor,$(FC)),)
+	FORTFLAGS=-mdir
 else
 	FORTFLAGS=-J
 endif
@@ -21,6 +23,7 @@ configure:
 	./waf configure --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)"
 
 install:
+	./waf build
 	./waf install
 
 i:
@@ -30,19 +33,17 @@ noopenmp:
 	./waf configure --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --noopenmp
 	make install
 
-ddt:
+debug:
 	make love
-	./waf configure --flag="-O0 -g" --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --verbose
+	./waf configure --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --verbose
+	./waf build -v
 	./waf install -v
 
 scorep:
 	make love
 	./waf configure  --flag="-g" --scorep --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --verbose
+	./waf build -j 1 -v
 	./waf install -j 1 -v
-
-intel:
-	./waf configure --cpp=icpc --mpi=mpiicpc --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)"
-	make install
 
 fortran:
 	$(FC) -c include/meric_mod.F90 $(FORTFLAGS) include/ -o include/meric_mod.o

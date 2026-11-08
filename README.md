@@ -7,7 +7,7 @@
 
 Lightweight C/C++ library with Fortran and Python interface for HPC applications dynamic behavior detection with a goal in energy consumption reduction - applying [READEX](https://www.readex.eu/) approach.
 
-The library was originally developed for Intel x86 systems (tested on HSW, BDW, KNL, SKL, CSL, ICX, and SPR) but additionally supports AMD EPYC (17h and 19h), IBM OpenPOWER (8 and 9), selected ARM systems (e.g., Fujitsu A64FX, Grace), Nvidia GPUs (Volta, Ampere, Hopper), and AMD GPUs (MI2xx).
+The library was originally developed for Intel x86 systems (tested on HSW, BDW, KNL, SKL, CSL, ICX, and SPR) but additionally supports AMD EPYC (17h and 19h), IBM OpenPOWER (8 and 9), selected ARM systems (e.g., Fujitsu A64FX, Grace), NVIDIA GPUs (Volta, Ampere, Hopper, Blackwell), and AMD GPUs (MI2xx).
 
 --------------------------------------------------------------------------------
 #      README Content                                                          #
@@ -28,24 +28,10 @@ The library was originally developed for Intel x86 systems (tested on HSW, BDW, 
  8. [Content of test folder and example application run](https://code.it4i.cz/energy-efficiency/meric-suite/meric#8-content-of-test-folder-and-example-application-run)
  9. [Analysis of MERIC output files](https://code.it4i.cz/energy-efficiency/meric-suite/meric#9-analysis-of-meric-output-files)
 10. [MERIC with a Fortran code](https://code.it4i.cz/energy-efficiency/meric-suite/meric#10-meric-with-a-fortran-code)
-11. [Command line utilities](https://code.it4i.cz/energy-efficiency/meric-suite/meric#11-command-line-utilities)
-12. [Acknowledgment](https://code.it4i.cz/energy-efficiency/meric-suite/meric#12-acknowledgment)
+11. [MERIC with a Python code](https://code.it4i.cz/energy-efficiency/meric-suite/meric#11-meric-with-a-python-code)
+12. [Command line utilities](https://code.it4i.cz/energy-efficiency/meric-suite/meric#12-command-line-utilities)
+13. [Acknowledgment](https://code.it4i.cz/energy-efficiency/meric-suite/meric#13-acknowledgment)
 
-
-<!--- dev branch links
- 1. [System parameters tuning](https://code.it4i.cz/vys0053/meric/tree/dev#1-system-parameters-tuning)
- 2. [Supported energy measurement systems](https://code.it4i.cz/vys0053/meric/tree/dev#2-supported-energy-measurement-systems)
- 3. [MERIC API](https://code.it4i.cz/vys0053/meric/-/tree/dev#3-meric-api)
- 4. [TIMEPROF library](https://code.it4i.cz/vys0053/meric/tree/dev#4-timeprof-library)
- 5. [MERIC binary instrumentation](https://code.it4i.cz/vys0053/meric/tree/dev#5-meric-binary-instrumentation)
- 6. [Compilation](https://code.it4i.cz/vys0053/meric/tree/dev#6-compilation)
- 7. [MERIC input parameters](https://code.it4i.cz/vys0053/meric/tree/dev#7-meric-input-parameters)
- 8. [Content of test folder and example application run](https://code.it4i.cz/vys0053/meric/tree/dev#8-content-of-test-folder-and-example-application-run)
- 9. [Analysis of MERIC output files](https://code.it4i.cz/vys0053/meric/tree/dev#9-analysis-of-meric-output-files)
-10. [MERIC with a Fortran code](https://code.it4i.cz/vys0053/meric/tree/dev#10-meric-with-a-fortran-code)
-11. [Tool for static tuning](https://code.it4i.cz/vys0053/meric/tree/dev#11-command-line-utilities))
-12. [Acknowledgment](https://code.it4i.cz/vys0053/meric/tree/dev#12-acknowledgment)
--->
 
 --------------------------------------------------------------------------------
 #     1] System parameters tuning                                              #
@@ -84,7 +70,9 @@ If scaling driver allows to specify `userspace` scaling governor (`/sys/devices/
 ## Intel CPU uncore frequency ##
 Intel uncore frequency refers to frequency of subsystems in the physical processor package that are shared by multiple processor cores. E.g., L3 cache or on-chip ring interconnect.
 
-MERIC requires [msr-safe](https://github.com/LLNL/msr-safe), ideally together with [libmsr](https://github.com/LLNL/libmsr) or [x86_adapt](https://github.com/tud-zih-energy/x86_adapt) or [GEOPM](https://geopm.github.io/) to be able to change the system uncore frequency. 
+Depending on Intel CPU architecture, MERIC requires one of following interfaces to allow uncore frequency changes.
+- Granite Rapids and newer: Write access to `/sys/devices/system/cpu/intel_uncore_frequency/package_*/*_freq_khz` and read access to `/sys/devices/system/cpu/intel_uncore_frequency/package_*/initial_*_freq_khz`, ideally with [msr-safe](https://github.com/LLNL/msr-safe) and [libmsr](https://github.com/LLNL/libmsr).
+- Other supported Intel CPUs: [msr-safe](https://github.com/LLNL/msr-safe), ideally together with [libmsr](https://github.com/LLNL/libmsr) or [x86_adapt](https://github.com/tud-zih-energy/x86_adapt) or [GEOPM](https://geopm.github.io/).
 
 
 ## Power capping ##
@@ -106,21 +94,19 @@ AMD EPYC CPUs from Zen3 (19h) architecture provides [EPYC System Management Soft
 Using OpenMP API.
 
 
-## Nvidia GPU streaming multiprocessors frequency ##
-Some Nvidia GPUs provide possibility to tune frequency of streaming multiprocessors. The frequencies are much more finegrain then frequencies of server processors, while only specific values are possible to set. Also, the available SM frequencies depend on frequency of the GPU memory, if the memory frequency is possible to tune. User may specify any frequency from the minimum - maximum frequency range, while MERIC will find the closest available frequency and will set it.
-To tune the SM frequency, MERIC requires [Nvidia Management Library (NVML)](https://developer.nvidia.com/nvidia-management-library-nvml). To tune GPU frequencies without sudo rights, superuser must execute command `sudo nvidia-smi -acp UNRESTRICTED` (feature removed from driver 465.xx). Alternatively, it is also possible to raise sudo rights to `nvidia-smi -ac *` and `nvidia-smi -rac` commands using `/etc/sudoers`.
+## NVIDIA GPU streaming multiprocessors frequency ##
+Some NVIDIA GPUs provide possibility to tune frequency of streaming multiprocessors (SM). The frequencies are much more finegrain then frequencies of server processors, while only specific values are possible to set. Also, the available SM frequencies may depend on frequency of the GPU memory, if the memory frequency is possible to tune. User may specify any frequency from the minimum - maximum frequency range, while MERIC will find the closest available frequency and will set it.
+To tune the SM frequency, MERIC requires [NVIDIA Management Library (NVML)](https://developer.nvidia.com/nvidia-management-library-nvml). To tune GPU frequencies without sudo rights, root must execute command `sudo nvidia-smi -acp UNRESTRICTED` (feature removed from driver 465.xx). Alternatively, it is also possible to raise sudo rights to `nvidia-smi -ac *`, `nvidia-smi -rac` (depricated from driver version 590), `nvidia-smi -lgc *`, and `nvidia-smi -rgc` commands using `/etc/sudoers`.
 
+## NVIDIA GPU memory frequency ##
+Some NVIDIA GPUs provide possibility to tune memory frequency. As well as in case of the SMs, MERIC sets the closest available frequency, which is possible to set. Requires [NVIDIA Management Library (NVML)](https://developer.nvidia.com/nvidia-management-library-nvml). To tune GPU frequencies without sudo rights, root must execute command `sudo nvidia-smi -acp UNRESTRICTED` (feature removed from driver 465.xx). Alternatively, it is also possible to raise sudo rights to `nvidia-smi -ac *`, `nvidia-smi -rac` (depricated from driver version 590), `nvidia-smi -lmc *`, and `nvidia-smi -rmc` commands using `/etc/sudoers`.
 
-## Nvidia GPU memory frequency ##
-Nvidia GPUs with GDDR memory provides possibility to tune its frequency. As well as in case of the SMs, MERIC sets the closest available frequency, which is possible to set. Requires [Nvidia Management Library (NVML)](https://developer.nvidia.com/nvidia-management-library-nvml). To tune GPU frequencies without sudo rights, superuser must execute command `sudo nvidia-smi -acp UNRESTRICTED` (feature removed from driver 465.xx). Alternatively, it is also possible to raise sudo rights to `nvidia-smi -ac *` and `nvidia-smi -rac` commands using `/etc/sudoers`.
-
-
-## Nvidia GPU power capping ##
-Using [Nvidia Management Library (NVML)](https://developer.nvidia.com/nvidia-management-library-nvml) to set power limit of Nvidia GPUs. Requires sudo rights. Alternatively, it is also possible to raise sudo rights to `nvidia-smi -pl *` command using `/etc/sudoers`.
+## NVIDIA GPU power capping ##
+Using [NVIDIA Management Library (NVML)](https://developer.nvidia.com/nvidia-management-library-nvml) to set power limit of NVIDIA GPUs. Requires sudo rights. Alternatively, it is also possible to raise sudo rights to `nvidia-smi -pl *` command using `/etc/sudoers`.
 
 
 ## ARM Jetson memory frequency ##
-To simplify MERIC's interface, the memory frequency is set the same way as Intel CPU uncore frequency using MERIC_UNCORE_FREQUENCY environment variable.
+To simplify MERIC's interface, the memory frequency is set the same way as Intel CPU uncore frequency using `MERIC_UNCORE_FREQUENCY` environment variable.
 
 
 --------------------------------------------------------------------------------
@@ -133,9 +119,9 @@ From the Sandy Bridge microarchitecture all Intel processors provide software-ba
 
 Since RAPL measurement is stored in a performance counter, overflow may happen during the application run. MERIC implements a overflow detection and recovery system, however it cannot fix the values if two or more overflows happen during a region that does not have any nested region. Please, keep it in mind when specifying a region size. We suggest not to have last-level region (does not have any nested region) that takes more than one minute.
 
-Intel uses RAPL system to limit power consumption of their CPUs. The power limit can be controlled by MERIC, see section [System parameters tuning](https://code.it4i.cz/vys0053/meric/tree/wrapper#1-system-parameters-tuning).
+Intel uses RAPL system to limit power consumption of their CPUs. The power limit can be controlled by MERIC, see section [System parameters tuning](https://code.it4i.cz/energy-efficiency/meric-suite/meric#1-system-parameters-tuning).
 
-MERIC supports reading RAPL energy consumption od Intel and AMD CPUs using virtual sysfs created by [intel_rapl/intel_rapl_common](https://github.com/torvalds/linux/blob/master/drivers/powercap/intel_rapl_common.c) linux kernel module. To reduce energy reading overhead and to receive more detailed information MERIC support usage [msr-safe](https://github.com/LLNL/msr-safe) (works well for both Intel and AMD). If MERIC compiled at a system with the msr-safe available, then the msr-safe is always used for the readings. In case of Intel it is recommended to compile MERIC also with [libmsr](https://github.com/LLNL/libmsr) (support for Icelake and older Intel architectures) or [x86_adapt](https://github.com/tud-zih-energy/x86_adapt) or [GEOPM](https://geopm.github.io/). In the detailed mode MERIC stores energy consumption for each power domain, otherwise it aggregates the values.
+MERIC supports reading RAPL energy consumption od Intel and AMD CPUs using virtual sysfs created by [intel_rapl/intel_rapl_common](https://github.com/torvalds/linux/blob/master/drivers/powercap/intel_rapl_common.c) linux kernel module. Similar interface is available in AMD CPUs created by [amd_energy](https://github.com/amd/amd_energy) kernel module. To reduce energy reading overhead and to receive more detailed information, MERIC supports [msr-safe](https://github.com/LLNL/msr-safe) (works well for both Intel and AMD). If MERIC is compiled at a system with the msr-safe available, then the msr-safe is always used for the readings. In case of Intel, it is recommended to compile MERIC also with [libmsr](https://github.com/LLNL/libmsr) (support for Icelake and older Intel architectures) or [x86_adapt](https://github.com/tud-zih-energy/x86_adapt) or [GEOPM](https://geopm.github.io/). In the detailed mode, MERIC stores energy consumption for each power domain, otherwise it aggregates the values.
 
 
 ## HDEEM ##
@@ -149,7 +135,7 @@ To activate possibility of energy measurement provided by DiG system in the MERI
 
 
 ## NVML ##
-[Nvidia Managemenet Library (NVML)](https://developer.nvidia.com/nvidia-management-library-nvml) allows to measure energy consumption of Nvidia GPUs Volta or newer architectures. Nvidia Volta GPUs samples the power consumption once every 20 ms, regions should be at least a second long to retrieve reliable energy measurement.
+[NVIDIA Managemenet Library (NVML)](https://developer.nvidia.com/nvidia-management-library-nvml) allows to measure energy consumption of NVIDIA GPUs Volta or newer architectures. NVIDIA Volta GPUs samples the power consumption once every 20 ms, regions should be at least a second long to retrieve reliable energy measurement.
 
 ## ROCm SMI ##
 [ROCm System Management Interface (ROCm SMI)](https://github.com/ROCm/rocm_smi_lib) allows to measure energy consumption of AMD GPUs of MI2xx or newer architectures. 
@@ -161,7 +147,7 @@ To activate possibility of energy measurement provided by DiG system in the MERI
 -->
 
 ## HWMON ##
-[The Linux Hardware Monitoring kernel API](https://docs.kernel.org/hwmon/hwmon-kernel-api.html) allows to measure energy consumption on AMD platforms (exposes AMD RAPL) and NVIDIA platforms (NVIDIA Grace). MERIC can use this interface for both energy measurement and power sampling.
+[The Linux Hardware Monitoring kernel](https://docs.kernel.org/hwmon/index.html) allows to measure energy consumption on AMD platforms (exposes AMD RAPL) and [NVIDIA platforms](https://docs.nvidia.com/dccpu/grace-perf-tuning-guide/power-thermals.html#power-telemetry) (NVIDIA Grace, Grace Hopper, Grace Blackwell). The data is exposed via [sysfs interface](https://docs.kernel.org/hwmon/sysfs-interface.html). Thus, no dependecy necessary.
 
 
 ## OCC ##
@@ -169,8 +155,10 @@ To activate possibility of energy measurement provided by DiG system in the MERI
 
 
 ## Fujisu A64FX ##
-Energy measurement of ARM-based A64FX is provided by performance counters of three power domains (CORE, MEMORY, and L2 cache). MERIC uses perf to read them. These events count energy consumption every cycle of the domain, which means high-frequency power sampling when CPU is under a load, however **no energy measurement** is provided when it is idle.
+Energy measurement of ARM-based A64FX is provided by performance counters of three power domains (CORE, MEMORY, and L2 cache). MERIC uses perf to read them. Requires `/proc/sys/kernel/perf_event_paranoid = 0`.
 
+## PDU ##
+Some server systems are powered by Power Distribution Unit (PDU) which allows to expose power consumption of the server to the user space. A library providing the power samples from the PDU to the MERIC is necessary. 
 
 ## BSC ARM Jetson ##
 Part of the MERIC repository is a Python power measurement script that runs on node background and effects CPU. The script stores the power samples into a file, and MERIC evaluates energy consumption of the instrumented regions when the application run is over. Ten samples per second was selected in the measurement script as a compromise - this sampling rate takes ~2% of the CPU load. It is possible to change the rate in tools/getJTX1measurements.py.
@@ -197,19 +185,19 @@ If you want to use MERIC with a parallel application, keep in mind, that all pro
 
  *	`void MERIC_MeasureStart(const char * region)`
 
-	Starting measurement of a reagion.
-	Please, do not use `#` and `@` in names of regions.
+	Starting measurement of a region. 
+	Region name cannot contain any of `/`, `\`, `:`, `*`, `?`, `"`, `<`, `>`, `|`, `@`, `#`, end with `_static`, or exceed 255 characters.
 
  *	`double MERIC_MeasureStop(const char * region)`
 
 	End of the measurement of the last started region.
-	Returns runtime od the stopped region in seconds. Only single MPI process per node returns the runtime, the others returns 0.0.
+	Returns runtime of the stopped region in seconds. Only single MPI process per node returns the runtime, the others returns 0.0.
 
  *	`double MERIC_MeasureStopStart(const char * stopRegion, const char * startRegion)`
 
 	End of the measurement of the last started region and start of a new region.
 	Removes environment switching to configuration of the region the application is nested in.
-	Returns runtime od the stopped region in seconds. Only single MPI process per node returns the runtime, the others returns 0.0.
+	Returns runtime of the stopped region in seconds. Only single MPI process per node returns the runtime, the others returns 0.0.
 
  *	`void MERIC_CaptureScope(const char * region)`
 
@@ -327,10 +315,11 @@ MERIC is compiled using [waf build system](https://waf.io/), since the system is
 * optionally - cpufreq/[cpupower](https://github.com/torvalds/linux/tree/master/tools/power/cpupower)
 * optionally - [x86_adapt](https://github.com/tud-zih-energy/x86_adapt)
 * optionally - [GEOPM](https://geopm.github.io/)
-* optionally - [NVML](https://developer.nvidia.com/nvidia-management-library-nvml) - mandatory for the Nvidia GPUs monitoring and tuning
+* optionally - [NVML](https://developer.nvidia.com/nvidia-management-library-nvml) - mandatory for the NVIDIA GPUs monitoring and tuning
 * optionally - [ROCm](https://github.com/ROCm/rocm_smi_lib)
 * optionally - [numactl](https://github.com/numactl/numactl)
 * optionally - [REST-client](https://github.com/mrtazz/restclient-cpp) - mandatory for the DiG power monitoring
+* optionally - [net-snmp](https://github.com/net-snmp/net-snmp/) - mandatory for E4 PDU power monitoring
 * integrated - [sheredom json parser](https://github.com/sheredom/json.h)
 
 During runtime MERIC create one or a few temporary files. `MERIC_TMP_PATH` must be defined in the configuration stage to specify location where to store these files, otherwise these files are created in the MERIC root directory.
@@ -347,7 +336,7 @@ The Static Binary Instrumentation tools use Dyninst library for binary analysis 
 
 The compilation mechanism detects the compiler type, however if the detection fails, the default is GNU C++ compiler. Export `CXX` and `MPICXX` environment variables to specify the compiler. The compilation compiles MERIC, TIMEPROF and all the tools, except the SBI tools when GNU compiler is not used, or any of the dependencies is missing. If MPI compiler is available, than compilation will produce both MPI and non-MPI versions of the libraries, both using OpenMP. If an MPI application without OpenMP should be analyzed, use `make noopenmp` command. Accordingly, link your application with `-lmeric`/`-ltimeprof` or `-lmericmpi`/`-ltimeprofmpi` for your OpenMP+MPI application or`-lmericmpionly`/`-ltimeprofmpionly` for pure MPI application.
 
-To use MERIC for Fortran application analysis a Fortran module is provided. The module is being compiled separately from MERIC, use `make fortran` command.
+To use MERIC for Fortran application analysis a Fortran module is provided. Waf detects an optional GNU/Intel/OneAPI Fortran compiler during configuration, builds `meric.mod` during the normal build, and installs it into `<prefix>/include`. Set `FC` to select the compiler. Additional Fortran compilers (pgfortran, nvfortran, nagfor) are supported using additional compilation command `make fortran`.
 
 --------------------------------------------------------------------------------
 #     7] MERIC input parameters                                                #
@@ -381,7 +370,7 @@ Specify following parameters to zero if you do not want to tune the selected sys
 	- GPU power limit in milliwatts.
 
 ## Dynamic tuning ##
-While environment variables allows to specify a configuration that persists for the whole application runtime, a configuration for a specific application region must be done using a configuration file. Moreover it allows to specify additional  MERIC configuration file uses JSON format and `.opts` suffix. For following visualisation of an application behavior analysis using RADAR visualizer, the MERIC configuration file should be located in the MERIC output directory (see section [MERIC input parameters: Output files/folder name](https://code.it4i.cz/vys0053/meric/-/tree/wrapper#output-filesfolder-name)).
+While environment variables allows to specify a configuration that persists for the whole application runtime, a configuration for a specific application region must be done using a configuration file. Moreover, it allows to specify additional MERIC configuration. The file uses JSON format and `.opts` suffix. For following visualisation of an application behavior analysis using RADAR visualizer, the MERIC configuration file should be located in the MERIC output directory (see section [Analysis of MERIC output files](https://code.it4i.cz/energy-efficiency/meric-suite/meric#9-analysis-of-meric-output-files)).
 
 * `export MERIC_REGION_OPTIONS=/path/to/configurationfile.opts`
 	- Specify a MERIC configuration file to be used to tune an application.
@@ -428,7 +417,7 @@ Example MERIC configuration file:
 }
 
 ```
-More examples of MERIC configuartion files are in [test/config directory](https://code.it4i.cz/vys0053/meric/-/tree/wrapper/test/config).
+More examples of MERIC configuration files are in [test/config directory](https://code.it4i.cz/energy-efficiency/meric-suite/meric/-/tree/master/test/config).
 
 
 ## Measurement mode ##
@@ -438,14 +427,15 @@ More examples of MERIC configuartion files are in [test/config directory](https:
 	- HDEEM-C = Atos|Bull HDEEM energy and power measurement, the system provides energy consumption directly at the beginning and end of each region. This mode may cause extra overhead in compare to evaluating from power samples.
 	- HDEEM   = Equals to HDEEM-S option.
 	- RAPL    = Intel/AMD RAPL energy measurement.
-	- NVML    = Nvidia GPUs energy measurement.
-	- HWMON   = Nvidia CPU/platform (requires to store power samples, aggregate mode not supported) or AMD RAPL energy measurement.
+	- NVML    = NVIDIA GPUs energy measurement.
+	- HWMON   = NVIDIA CPU/platform, AMD RAPL energy measurement.
 	- OCC     = IBM POWER OCC energy measurement.
 	- ROCM    = AMD GPU/APU energy measurement.
 	- A64FX   = Fujitsu A64FX energy measurement.
 	- DAVIDE  = DiG energy and power measurement at CINECA D.A.V.I.D.E. system.
 	- JETSON  = BSC Jetson TX1 energy and power measurement.
 	- THUNDER = BSC ThunderX energy and power measurement.
+	- PDU     = PDU energy measurement.
 	- TIME    = Runtime measurement, default for other modes.
 
 * `export MERIC_BARRIERS=all`
@@ -455,10 +445,9 @@ More examples of MERIC configuartion files are in [test/config directory](https:
 	- none = do not use barriers
 
 ## Output format ##
-* `export MERIC_AGGREGATE=1`
+* `export MERIC_AGGREGATE=0`
 	- When running an MPI application, MERIC aggregate the data from all the processes and stores the aggregated results. There are both average values and summary included in the output files.
 	- Exporting MERIC_AGGREGATE=0 turns off this behavior and MERIC will store the results for each node separately.
-	- WARNING: Aggregate mode is not supported for Nvidia Grace/GraceHopper energy consumption measurement using HWMON.
 
 * `export MERIC_COUNTERS=perfevent` or `msr` or `papi`
 	- MERIC reads selected hardware performance counters using PAPI or perfevent or msr.
@@ -468,11 +457,17 @@ More examples of MERIC configuartion files are in [test/config directory](https:
 * `export MERIC_DETAILED=1`
 	- If energy measurement system provides not only data from blade, but also data from other Voltage Regulators (e.g. CPUx, DRAMx) are gathered too, MERIC will provide information about each of them. 
 
-* `export MERIC_SAMPLES=<sample frequency in Hz>`
+* `export MERIC_SAMPLES=1`
 	- If the energy measurement system provides power samples, MERIC will store also the samples to the output directory. It will be located in directory `samples` in the directory of the static region.
-	- Available for HDEEM-S, RAPL, HWMON and NVML.
+	- Available for HDEEM-S, RAPL, HWMON, and NVML.
 	- Available only in non-aggregate (MERIC_AGGREGATE=0) continual mode (such as HDEEM-S).
-	- WARNING: Storing samples is required for Nvidia Grace/GraceHopper energy consumption measurement using HWMON.
+
+* `export MERIC_SAMPLING_FREQUENCY=<sampling frequency in Hz>`
+	- If the energy measurement system provides power samples, MERIC will attempt to collect the samples at specified frequency.
+	- The maximum frequency is automatically limited by each sampling subsystem (HDEEM-S, RAPL, HWMON, and NVML) to avoid unnecessary oversampling (and associated overhead).
+	- The sampling frequency is also used to collect the data for derived energy counters on platforms that don't provide native energy counters (such as NVIDIA GH200).
+	- The sampling overhead can be minimized by setting this variable to low frequency (such as MERIC_SAMPLING_FREQUENCY=1). Note that this will negatively impact accuracy of energy measurements in cases, where the value is derived from power sampling.
+	- If MERIC_SAMPLING_FREQUENCY is not set (or set to 0), the sampling runs at the default sampling frequency, which varies by power monitoring system. The default and the maximum sampling frequency of available power monitoring systems can be read using systemInfo -p.
 
 * `export MERIC_DEBUG=1`
 	- Uses HDEEM-S and HDEEM-C energy measurement at the same time.
@@ -497,6 +492,13 @@ More examples of MERIC configuartion files are in [test/config directory](https:
 * `export MERIC_OUTPUT_FILENAME="log"`
 	- Name of the output file is set automatically according specified values of the tuned system parameters, however this is a way how to add filename suffix.
 
+## Thread affinity management ##
+* `export MERIC_PIN_MODE=<thread pinning mode>`
+	- MERIC is capable of performing simple MPI-aware thread (OpenMP) to core pinning. The aim is to pin each thread to its own dedicated core (as long as "thread count" <= "core count") to allow per-core frequency tuning and per-thread/core measurement in some cases. Following pinning algorithms are available:
+	 - `default` = Maintains thread placement specified by the system (OpenMP, MPI, etc.), but pins each thread to a single core (when possible)
+	 - `close` = Pins threads sequentially to available cores
+	 - `spread` = Pins threads with step equal to CORE_COUNT / (THREAD_COUNT*RANK_COUNT), which can be used to spread threads between sockets etc.
+	 - `none` = Disables the thread pinning mechanism in MERIC (OpenMP/MPI/... settings are honored)
 
 --------------------------------------------------------------------------------
 #     8] Content of test folder and example application run                    #
@@ -505,25 +507,34 @@ More examples of MERIC configuartion files are in [test/config directory](https:
 	* plain_test.cpp
 		* Simple test with no MERIC regions.
 	* test.cpp
-		* One region, with two another regions inside.
+		* OpenMP test with SLEEP, nested NESTED, RUN, and RAII regions.
+		* The `-s`, `-r`, `-n`, and `-a` options set region durations in milliseconds. Defaults are 1000, 1000, 500, and 1000 ms, respectively.
 	* test_mpi.cpp
-		* Same test as test.c, only extended with MPI.
-	* fort_test.f90
-		* Fortran version of test.cpp to show the MERIC Fortran interface.
+		* MPI+OpenMP test with SLEEP and RUN regions.
+		* The `-s` and `-r` options set region durations in milliseconds; both default to 1000 ms.
 	* samples_test.cpp
 		* Test with sleep (minimum energy consumption) and compute (much higher energy consumption) regions in a loop. This allows user to see in the list of samples how energy rise when compute region starts and check if MERIC detects this sample as a first one of this region.
 		* Follow the instructions inside to set the test.
 	* sleep_test.cpp
-		* A test with RUN (maximum load) and SLEEP (minimum load) regions, both with the same runtime.
-		* Originally made to control real CPU frequency of the machine.
+		* A test with a single SLEEP region containing a five-second sleep.
 	* overhead_test.cpp
 		* Test to measure MERIC overhead and overhead of libraries to change environment parameters.
-	* blas_test.cpp
+	* fort_test.f90
+		* Fortran test with SLEEP and RUN regions and an OpenMP workload. The `-s` and `-r` options set region durations in milliseconds, both default to 1000 ms.
+		* Fortran compiler is optional. Thus, compation of this test requires standalone complation using `make fortTest` from the `test` directory.
+	* python_omp_test.py
+		* Python test with SLEEP and RUN regions and a multiprocessing workload. The `-s` and `-r` options set region durations in milliseconds, both default to 1000 ms.
+	* python_mpi_test.py
+		* MPI Python test with SLEEP and RUN regions. The `-s` and `-r` options set region durations in milliseconds, both default to 1000 ms.
+	* blas_test.c
 		* Test compares DGEMM and DGEMV. There are two possible sizes of matrices (large and small (not) to fit in L3 cache). In both cases, sizes of matrices were set to take approximately the same time for both DGEMM and DGEMV region, when using all available resources.
-		* This test requires mkl library, due to that it is compiled using `make blasTest` alongside to other tests.
+		* This test requires [Intel MKL](https://www.intel.com/content/www/us/en/developer/tools/oneapi/onemkl.html) library.
+		* It is compiled using `make blasTest`.
+	* test_cuda.cu
+		* Executes memory-bound and compute-bound kernels in all available GPUs.
+		* It is compiled using `make cudaTest`.
 * Makefile
-	* Command `make` compiles all test codes except blas_test.cpp.
-	* To compile blas_test.cpp use `make blasTest` command.
+	* Command `make` builds the default test targets. Fortran, BLAS, and CUDA tests have separate build instructions.
 * environment_default.source
 	* Basic script that sets chosen MERIC environment variables and informs you which variables are set.
 	* When run with argument `-t`, the script just prints list of set variables.
@@ -542,7 +553,7 @@ More examples of MERIC configuartion files are in [test/config directory](https:
 	* Template script to submit a job on BSC ARM Jetson platform.
 	
 
-Specify the mandatory MERIC's parameters and run you instrumented application or one from the test directory. Good starting point is running `test` application from test directory. To understand well MERIC's output, explore the source file **test.cpp** to see that this test contains regions A, B and C (inside A are two regions B and one region C). For each region you can set CPU core and uncore frequencies and number of threads.
+Specify the mandatory MERIC parameters and run your instrumented application or one from the test directory. A good starting point is the `test` application built from test.cpp. Its regions are SLEEP, NESTED, RUN, and RAII. For each region, you can set CPU core and uncore frequencies and the number of threads.
 ```
 export MERIC_FREQUENCY=0         # no CPU core frequency tuning
 export MERIC_UNCORE_FREQUENCY=0  # no CPU uncore frequency tuning
@@ -566,9 +577,9 @@ Each output csv file carry 3 types of information:
  *  Section label (e.g. '# Job info') - determines a "category" of data that follows
  *  Data - tuples of: key, value
 
-To identify the optimal parameters configuration of each region of the instrumented application, user may execute the application in various configurations and analyze the output files. This can be done manually, or automatically using `MERICwrapper` tool, that provides several algorithms for state-space-search, and optimal configuration configuration identification. For more details see its [README](https://code.it4i.cz/vys0053/meric/-/blob/wrapper/src/tools/wrapper/README.md) file.
+To identify the optimal parameters configuration of each region of the instrumented application, user may execute the application in various configurations and analyze the output files. This can be done manually, or automatically using `MERICwrapper` tool, that provides several algorithms for state-space-search, and optimal configuration configuration identification. For more details see its [README](https://code.it4i.cz/energy-efficiency/meric-suite/meric/-/blob/master/src/tools/wrapper/README.md) file.
 
-MERIC output presenting application dynamic behavior can be visualized using [RADAR](https://code.it4i.cz/vys0053/SGS18-READEX) tool.
+MERIC output presenting application dynamic behavior can be visualized using [RADAR visualizer](https://code.it4i.cz/energy-efficiency/meric-suite/radar-visualizer).
 
 ## Manual state-space-search example ##
 ```
@@ -608,12 +619,15 @@ There are Fortran module and interface in the include directory. To instrument a
 
 To allow MERIC manual instrumentation in your Fortran application, add `use meric` command to your program. For the MERIC functions user should use keyword `call` as usual for Fortran functions. Since in Fortran is a problem with C `const *char` all the region names must be ended with `//char(0)` (e.g. `call MERIC_MeasureStart("RegionName"//char(0))`). MERIC repository contains a Fortran code example `test/fort_test.f90` to show how the API can be used.
 
-<!---
+--------------------------------------------------------------------------------
+#      11] MERIC with a Python code                                           #
+--------------------------------------------------------------------------------
+
 ### Python binding
 
-There is Python module in the `lib` directory named libmericpy.so and libmericmpipy.so.
+There are two Python binding modules in the `lib` directory: `libmericpy.so` and `libmericmpipy.so`.
 
-To allow MERIC manual instrumentation in your Python application, `include libmericpy` to your code. Usual `MERIC_*` calls replaced to camelCase version `libmeric.*`, i.e `MERIC_MeasureStart(..)` to `libmeric.measureStart(..)`. Provided API functions given below. MERIC repository contains a code example `test/sleep_test.py` to show how the API can be used.
+To instrument a Python application, import `libmericpy`. For an MPI Python application, import `libmericmpipy`. MERIC API functions are exposed using camelCase names. For example, `MERIC_MeasureStart(...)` corresponds to `libmericpy.measureStart(...)`, or `libmericmpipy.measureStart(...)` for MPI. The API functions are listed below. The `test/sleep_test.py` file demonstrates basic use of the Python binding.
 
 ```
 Help on module libmericpy:
@@ -658,10 +672,10 @@ FUNCTIONS
         Stop one region and start another, return stop duration
 
 ```
--->
+
 
 --------------------------------------------------------------------------------
-#     11] Command line utilities                                               #
+#     12] Command line utilities                                               #
 --------------------------------------------------------------------------------
 ## systemInfo ##
  - Provides basic information about the CPU and GPUs (if available).
@@ -669,6 +683,13 @@ FUNCTIONS
  - Range of possible configurations and the default value for each knob.
  - Identifies whether the MERIC installation is capable to manage the knob in the executed platform.
  - Provides list of available power monitoring systems that MERIC can use to measure energy consumption.
+
+## E4RemoteMonitoring ##
+ - Master (Monitoring System) - Slave (target system) implementation
+ - After `master --init` command, slave.sh script created
+ - Alter  the slave.sh to execute your commands then execute on the target system.
+ - It will trigger a session creation on Master node and starts monitoring the target node.
+ - Exit master program to terminate its session.
 
 ## mericStatic ##
  - Command line energy measurement and hardware power management.
@@ -857,9 +878,9 @@ mv "$out_file" "mericStaticMeasurements/$nnodes/$out_file"
 ```
 
 --------------------------------------------------------------------------------
-#     12] Acknowledgment                                                       #
+#     13] Acknowledgment                                                       #
 --------------------------------------------------------------------------------
-MERIC is being developed at [IT4Innovations National Supercomputing Center](https://www.it4i.cz/) under [BSD-3 license](https://code.it4i.cz/vys0053/meric/blob/master/LICENSE).
+MERIC is being developed at [IT4Innovations National Supercomputing Center](https://www.it4i.cz/) under [BSD-3 license](https://code.it4i.cz/energy-efficiency/meric-suite/meric/-/blob/master/LICENSES/BSD-3-Clause.txt).
 Please, open an issue, if you meet any problem. 
 
 	

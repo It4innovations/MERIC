@@ -1,6 +1,7 @@
 #include "environmentwrapper.h"
-#include "raplwrapper.h"
+#include "../meric/meric.h"
 #include "nvmlwrapper.h"
+#include "raplwrapper.h"
 #include "rocmwrapper.h"
 
 using namespace meric;
@@ -24,7 +25,7 @@ bool Environment::usedPWRCAP = false;
 bool Environment::usedGPUDVFS = false;
 bool Environment::usedGPUPWRCAP = false;
 DVFS_WAY Environment::activatedDVFS = NO_DVFS;
-bool Environment::activatedUFS = false;
+UFS_WAY Environment::activatedUFS = UFS_WAY_NONE;
 bool Environment::activatedPWRCAP = false;
 GPU_TUNING_WAY Environment::activatedGPUtuning = NO_TUNING;
 #if defined HAVE_NVML_H || defined HAVE_ROCM_SMI_ROCM_SMI_H
@@ -86,7 +87,10 @@ void Environment::getCPUbrandString(std::string & CPUname)
 	CPUname = std::string(buff);
 }
 
-
+/**
+ * Provides the processor family and model in format XX_XXH, where first XX is family, second XX is model, H stands for hexadecimal
+ * Required for architecture-specific features (e.g., Sapphire Rapids uncore frequency monitoring)
+ **/
 void Environment::getCPUFamilyModelString(std::string &CPUFamilyModelOut)
 {
 	unsigned int regs[4];
@@ -105,13 +109,15 @@ void Environment::getCPUFamilyModelString(std::string &CPUFamilyModelOut)
     uint32_t family_synth = family;
 
 	// Compute actual family and model
-	if (family == 0xF) {
+	if (family == 0xF)
+	{
 		family_synth += extended_family;
 	}
-	if (family == 0x6 || family == 0xF) {
+	if (family == 0x6 || family == 0xF)
+	{
 		model_synth += (extended_model << 4);
 	}
- 
+
 	std::ostringstream oss;
 	oss << std::hex << std::uppercase << std::setfill('0');
 	oss << std::setw(2) << family_synth << "_";
@@ -121,12 +127,10 @@ void Environment::getCPUFamilyModelString(std::string &CPUFamilyModelOut)
 
 	#if defined(_INTEL_)
     	CPUFamilyModelOut = std::string("INTEL_") + CPUFamilyModelOut;
-	#elif defined(_AMD_) || defined(__amd64__)
-		CPUFamilyModelOut = std::string("AMD_") + CPUFamilyModelOut;
-	#endif
-
+#elif defined(_AMD_)
+	CPUFamilyModelOut = std::string("AMD_") + CPUFamilyModelOut;
+#endif
 }
-
 
 #else
 /**
@@ -263,10 +267,14 @@ void Environment::getCPUbrandString(std::string & CPUname)
 
 	//internal alternative name of the hardware
 	if (!mapThreadsToCore.size())
+	{
 		initHWSizes();
+	}
 	CPUname = std::to_string(SOCKETS_PER_NODE)+"x"+std::to_string(CORES_PER_SOCKET)+"x"+std::to_string(THREADS_PER_CORE);
 	if (defaultSettings.maxCoreFreq > 0)
+	{
 		CPUname += " @ "+std::to_string(defaultSettings.maxCoreFreq/1e9)+"GHz";
+	}
 	else
 	{
 		CPUinfoFile.open ("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq");
@@ -277,6 +285,12 @@ void Environment::getCPUbrandString(std::string & CPUname)
 			CPUname += " @ "+std::to_string(std::stol(line)/1e6)+"GHz";
 		}
 	}
+}
+
+void Environment::getCPUFamilyModelString(std::string &CPUFamilyModelOut)
+{
+	// NOTE: No consistent CPU family model strings for non-x86 platforms.
+	CPUFamilyModelOut = "";
 }
 #endif
 
@@ -432,6 +446,9 @@ void Environment::getAvailableCF(std::vector<long> & values)
 	{
 		return;
 	}
+#if defined HAVE_E_SMI_E_SMI_H
+	return;
+#endif
 	std::ifstream frequencyBounderyFile("/sys/devices/system/cpu/cpu0/cpufreq/scaling_available_frequencies");
 	if (frequencyBounderyFile.is_open())
 	{
@@ -624,8 +641,16 @@ long Environment::getMaximumTurboFrequency()
 	}
 #elif defined HAVE_E_SMI_E_SMI_H
 	uint32_t boostlimit;
+	uint32_t boostcurrent;
+
 	if (!esmi_core_boostlimit_get(0, &boostlimit))
 	{
+		uint32_t boostcurrent = boostlimit;
+		if (esmi_core_boostlimit_set(0, 20000) == ESMI_SUCCESS) // 20GHz
+		{
+			esmi_core_boostlimit_get(0, &boostlimit);
+			esmi_core_boostlimit_set(0, boostcurrent);
+		}
 		frequency = boostlimit * 1e6;
 	}
 #endif
@@ -753,7 +778,6 @@ DVFS_WAY Environment::isDVFSpossible()
 	}
 #elif defined _AMD_ 
 	#if ( defined HAVE_MSR_SAFE && defined MSR_HWCR && defined MSR_PSTATE_CTL ) || defined HAVE_E_SMI_E_SMI_H
-		//has not been tested for scaling driver requirement TODO !!!
 		return OTHER;
 	#endif
 #endif
@@ -939,12 +963,113 @@ DVFS_WAY Environment::activateDVFS(DVFS_WAY way)
 	return way;
 }
 
+UFS_WAY Environment::isUFSPossible()
+{
+	UFS_WAY way = getPreferredUFSWay();
+
+	if (way == UFS_WAY_TPMI_SYSFS)
+	{
+		const std::string basePath = "/sys/devices/system/cpu/intel_uncore_frequency/package_00_die_00/";
+
+		if (!sysfsutils::CheckFileAccess(
+				{{{"min_freq_khz", W_OK}}, {{"max_freq_khz", W_OK}}, {{"initial_min_freq_khz", R_OK}}, {{"initial_max_freq_khz", R_OK}}}, basePath))
+		{
+			way = UFS_WAY_NONE;
+		}
+	}
+
+	return way;
+}
+
+UFS_WAY Environment::getPreferredUFSWay()
+{
+#ifdef _INTEL_
+	std::string cpuFamilyStr;
+	getCPUFamilyModelString(cpuFamilyStr);
+	auto cpuFamily = meric::stringToCpuidSignature(cpuFamilyStr);
+
+	if (cpuFamily >= CpuidSignatureValues::INTEL_06_AEH)
+	{
+		// Granite Rapids and newer Intel CPUs require TPMI interface for tuning
+		return UFS_WAY_TPMI_SYSFS;
+	}
+	else
+	{
+		// Use MSR for older Intel CPUs or attempt to fallback to TPMI when MSR is not available at compile time
+#if defined HAVE_MSR_SAFE || defined HAVE_MSR_CORE_H || defined HAVE_X86_ADAPT_H || defined HAVE_GEOPM_H
+		return UFS_WAY_MSR;
+#else
+		if (meric::sysfsutils::CheckDirExists("/sys/devices/system/cpu/intel_uncore_frequency/package_00_die_00/"))
+		{
+			return UFS_WAY_TPMI_SYSFS;
+		}
+#endif
+	}
+#elif defined __arm__
+	if (systemType == SYS_JETSON)
+	{
+		return UFS_WAY_JETSON_SYSFS;
+	}
+#endif
+
+	return UFS_WAY_NONE;
+}
+
 /**
  * identifies CUDA driver version, if it is 465.xxx or newer then MERIC will use
  * system utility nvidia-smi calls, for which we expect raised rights (/etc/sudoers)
  * drivers prior 465.xxx had a posibility to raise the rights via `sudo nvidia-smi -acp UNRESTRICTED`
  **/
 #ifdef HAVE_NVML_H
+/**
+ * Locks GPU memory and SM clocks [MHz] using the NVML locked clocks API (Volta or newer).
+ * If it fails (e.g., older architecture), falls back to the deprecated applications
+ * clocks API (removed in CUDA 14.0), if the NVML header still provides it.
+ **/
+static void nvmlSetGPUClocks(nvmlDevice_t device, unsigned int memMHz, unsigned int smMHz)
+{
+#ifdef HAVE_NVML_LOCKED_CLOCKS
+	if (nvmlDeviceSetGpuLockedClocks(device, smMHz, smMHz) == NVML_SUCCESS)
+	{
+		if (nvmlDeviceSetMemoryLockedClocks(device, memMHz, memMHz) != NVML_SUCCESS)
+		{
+			std::cerr << "MERIC ERROR: NVML failed to set GPU memory frequency\n";
+		}
+		return;
+	}
+	// not supported (pre-Volta) or no permission, try the applications clocks API
+#endif
+#ifdef HAVE_NVML_APPLICATIONS_CLOCKS
+	if (nvmlDeviceSetApplicationsClocks(device, memMHz, smMHz) != NVML_SUCCESS)
+	{
+		std::cerr << "MERIC ERROR: NVML failed to set GPU frequency\n";
+	}
+#elif defined HAVE_NVML_LOCKED_CLOCKS
+	std::cerr << "MERIC ERROR: NVML failed to set GPU SM frequency\n";
+#else
+	std::cerr << "MERIC ERROR: NVML does not provide API to set GPU frequency\n";
+#endif
+}
+
+/**
+ * both APIs are reset, because it is not known which one was used to set the frequency
+ **/
+static void nvmlResetGPUClocks(nvmlDevice_t device)
+{
+	bool reset = false;
+#ifdef HAVE_NVML_LOCKED_CLOCKS
+	reset |= nvmlDeviceResetGpuLockedClocks(device) == NVML_SUCCESS;
+	reset |= nvmlDeviceResetMemoryLockedClocks(device) == NVML_SUCCESS;
+#endif
+#ifdef HAVE_NVML_APPLICATIONS_CLOCKS
+	reset |= nvmlDeviceResetApplicationsClocks(device) == NVML_SUCCESS;
+#endif
+	if (!reset)
+	{
+		std::cerr << "MERIC ERROR: NVML failed to reset GPU frequency\n";
+	}
+}
+
 void Environment::getGPUTuningMethod()
 {
 	if (activatedGPUtuning != NO_TUNING)
@@ -1472,12 +1597,16 @@ void Environment::readSystemDefaultSettings()
 				frequencyBounderyFile >> freqBound;
 				frequencyBounderyFile.close();
 				if (std::stoi(freqBound) == 1)
+				{
 					defaultSettings.maxTurboFreq = 0;
+				}
 				else
 				{
 					defaultSettings.maxTurboFreq = getMaximumTurboFrequency();
 					if (defaultSettings.maxTurboFreq == 0)
+					{
 						defaultSettings.maxTurboFreq = 1;
+					}
 				}
 			}
 		}
@@ -1492,7 +1621,9 @@ void Environment::readSystemDefaultSettings()
 				{
 					defaultSettings.maxTurboFreq = getMaximumTurboFrequency();
 					if (defaultSettings.maxTurboFreq == 0)
+					{
 						defaultSettings.maxTurboFreq = 1;
+					}
 				}
 			}
 		}
@@ -1502,7 +1633,9 @@ void Environment::readSystemDefaultSettings()
 		{
 			defaultSettings.maxTurboFreq = getMaximumTurboFrequency();
 			if (defaultSettings.maxTurboFreq == 0)
+			{
 				defaultSettings.maxTurboFreq = 1;
+			}
 		}
 		#elif defined HAVE_MSR_SAFE && defined MSR_HWCR
 		else
@@ -1530,7 +1663,14 @@ void Environment::readSystemDefaultSettings()
 				defaultSettings.defaultCoreFreq = std::stol(freqBound) * 1000;
 			}
 		}
-#if defined _AMD_ && !defined HAVE_E_SMI_E_SMI_H && defined HAVE_MSR_SAFE && defined MSR_PSTATE_CUR_LIM
+#if defined _AMD_
+#if defined HAVE_E_SMI_E_SMI_H
+		uint32_t boostlimit;
+		if (!esmi_core_boostlimit_get(0, &boostlimit))
+		{
+			defaultSettings.defaultCoreFreq = boostlimit * 1e6;
+		}
+#elif defined HAVE_MSR_SAFE && defined MSR_PSTATE_CUR_LIM
 		// if using esmi, when restoring default CF we will set turbo frequency
 		else if (!defaultSettings.availableCoreFreq.empty())
 		{
@@ -1538,8 +1678,11 @@ void Environment::readSystemDefaultSettings()
 			read_msr(0, MSR_PSTATE_CTL, &MSR_PSTATE_CTL_bits);
 			defaultSettings.defaultCoreFreq = defaultSettings.availableCoreFreq[MSR_PSTATE_CTL_bits & MSR_PSTATE_CUR_LIM_curr_limit_pstate_mask];
 			if (defaultSettings.maxTurboFreq > 0)
-				defaultSettings.defaultCoreFreq += 1000000; 
+			{
+				defaultSettings.defaultCoreFreq += 1000000;
+			}
 		}
+#endif
 #endif
 	
 		frequencyBounderyFile.open ("/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_min_freq");
@@ -1571,13 +1714,33 @@ void Environment::readSystemDefaultSettings()
 // CPU UnCORE freq -----------------------------------------------------------//
 		defaultSettings.defaultUncoreFreq = 0;
 #ifdef _INTEL_
-	#if defined HAVE_MSR_SAFE || defined HAVE_MSR_CORE_H
+		if (getPreferredUFSWay() == UFS_WAY_TPMI_SYSFS)
+		{
+			frequencyBounderyFile.open("/sys/devices/system/cpu/intel_uncore_frequency/package_00_die_00/initial_min_freq_khz");
+			if (frequencyBounderyFile.is_open())
+			{
+				frequencyBounderyFile >> freqBound;
+				frequencyBounderyFile.close();
+				defaultSettings.minUncoreFreq = std::stol(freqBound) * 1000;
+			}
+
+			frequencyBounderyFile.open("/sys/devices/system/cpu/intel_uncore_frequency/package_00_die_00/initial_max_freq_khz");
+			if (frequencyBounderyFile.is_open())
+			{
+				frequencyBounderyFile >> freqBound;
+				frequencyBounderyFile.close();
+				defaultSettings.maxUncoreFreq = std::stol(freqBound) * 1000;
+			}
+		}
+		else if (getPreferredUFSWay() == UFS_WAY_MSR)
+		{
+#if defined HAVE_MSR_SAFE || defined HAVE_MSR_CORE_H
 			uint64_t MSR_UNCORE_RATIO_LIMIT_bits;
 			read_msr(0, MSR_UNCORE_RATIO_LIMIT, &MSR_UNCORE_RATIO_LIMIT_bits);
 
 			defaultSettings.maxUncoreFreq = (MSR_UNCORE_RATIO_LIMIT_bits & MSR_UNCORE_RATIO_LIMIT_max_mask) * 100000000;
 			defaultSettings.minUncoreFreq = ((MSR_UNCORE_RATIO_LIMIT_bits & MSR_UNCORE_RATIO_LIMIT_min_mask) >> MSR_UNCORE_RATIO_LIMIT_min_shift) * 100000000;
-	#elif defined HAVE_X86_ADAPT_H
+#elif defined HAVE_X86_ADAPT_H
 			int fd = x86_adapt_get_device_ro(X86_ADAPT_DIE, 0);
 			int adaptHandlerUncore = x86_adapt_lookup_ci_name(X86_ADAPT_DIE, "Intel_UNCORE_MAX_RATIO");
 			uint64_t setting;
@@ -1586,11 +1749,12 @@ void Environment::readSystemDefaultSettings()
 			adaptHandlerUncore = x86_adapt_lookup_ci_name(X86_ADAPT_DIE, "Intel_UNCORE_MIN_RATIO");
 			x86_adapt_get_setting(fd, adaptHandlerUncore, &setting);
 			defaultSettings.minUncoreFreq = setting * 100000000;
-	#elif defined HAVE_GEOPM_H
+#elif defined HAVE_GEOPM_H
 			defaultSettings.minUncoreFreq = pio.read_signal("MSR::UNCORE_RATIO_LIMIT:MIN_RATIO", pio.signal_domain_type("MSR::UNCORE_RATIO_LIMIT:MIN_RATIO"), 0);
 			
 			defaultSettings.maxUncoreFreq = pio.read_signal("MSR::UNCORE_RATIO_LIMIT:MAX_RATIO", pio.signal_domain_type("MSR::UNCORE_RATIO_LIMIT:MAX_RATIO"), 0);
-	#endif
+#endif
+		}
 #elif defined __arm__	//Jetson memory frequencies
 		frequencyBounderyFile.open ("/sys/kernel/debug/clock/emc/max");
 		if (frequencyBounderyFile.is_open())
@@ -1821,6 +1985,10 @@ void Environment::readSystemDefaultSettings()
 				defaultRestoreFile << restoreJson;
 				defaultRestoreFile.close();
 			}
+			else
+			{
+				MERIC_INFO << "WARNING: Failed to store system defaults: " << defaultSettingFile << std::endl;
+			}
 		}
 	}
 
@@ -1924,12 +2092,11 @@ void Environment::init(SYSTEM_TYPE system, RegionParameters defaultParameter, in
 		}
 
 //ACTIVATE UFS
-#if defined HAVE_MSR_SAFE || defined HAVE_MSR_CORE_H || defined HAVE_X86_ADAPT_H
 		if (defaultSettings.defaultUncoreFreq != -1)
 		{
-			activatedUFS = true;
+			activatedUFS = isUFSPossible();
 		}
-#endif
+
 //ACTIVATE GPU tuning
 #if defined HAVE_NVML_H || defined HAVE_ROCM_SMI_ROCM_SMI_H
 		if (defaultParameter.frequencyGPU != 0 || defaultParameter.powerCapGPU != 0)
@@ -1951,7 +2118,7 @@ void Environment::init(SYSTEM_TYPE system, RegionParameters defaultParameter, in
 				}
 				if (governorFile)
 				{
-					activatedUFS = true;
+					activatedUFS = isUFSPossible();
 					MERIC_INFO << "MERIC: unCORE FREQUENCY scaling activated\n";
 				}
 			}
@@ -2246,10 +2413,16 @@ void Environment::frequency(uint64_t freq, int socket)
 	MERIC_INFO << "; using ESMI\n";
 	for (int soc=socket_min; soc<=socket_max; soc++)
 	{
-		for (int cpu : mapCoresToSocket[soc])
+		if (esmi_socket_boostlimit_set(soc, freq / 1e6) != ESMI_SUCCESS)
 		{
-			//test TODO for (int thrd : mapThreadsToCore[cpu])
-			esmi_core_boostlimit_set(cpu, freq/1e6);
+			std::cerr << "MERIC ERROR: ESMI failed to set " << freq / 1e3 << "kHz core frequency for socket " << soc << std::endl;
+			/*
+			for (int cpu : mapCoresToSocket[soc])
+			{
+				//test TODO for (int thrd : mapThreadsToCore[cpu])
+				esmi_core_boostlimit_set(cpu, freq/1e6);
+			}
+			*/
 		}
 	}
 #elif defined _AMD_ && defined HAVE_MSR_SAFE && defined MSR_PSTATE_CTL && defined MSR_HWCR
@@ -2348,10 +2521,12 @@ void Environment::uncoreFrequency(uint64_t maxFreq, uint64_t minFreq, int socket
 
 	if (maxFreq == 0 || minFreq == 0)
 		return;
-	
-	if (!activatedUFS)
+
+	if (activatedUFS == UFS_WAY_NONE)
+	{
 		return; //UFS not supported
-		
+	}
+
 	if (maxFreq > defaultSettings.maxUncoreFreq || minFreq < defaultSettings.minUncoreFreq || maxFreq < minFreq)
 	{
 		std::cerr << "Uncore frequency has not changed to invalid value: " << maxFreq << std::endl;
@@ -2359,7 +2534,7 @@ void Environment::uncoreFrequency(uint64_t maxFreq, uint64_t minFreq, int socket
 		return;
 	}
 	usedUFS = true;
-	#if defined HAVE_MSR_SAFE || defined HAVE_MSR_CORE_H || defined HAVE_X86_ADAPT_H || defined HAVE_GEOPM_H
+
 	MERIC_INFO << "MERIC set uncore frequency to: "<< maxFreq;
 	if (maxFreq != minFreq)
 	{
@@ -2377,20 +2552,47 @@ void Environment::uncoreFrequency(uint64_t maxFreq, uint64_t minFreq, int socket
 		socket_min = 0;
 		socket_max = SOCKETS_PER_NODE-1;
 	}
-	#endif
 
-	#if (defined HAVE_MSR_SAFE || defined HAVE_MSR_CORE_H) && defined MSR_UNCORE_RATIO_LIMIT
-	#ifdef HAVE_MSR_CORE_H
+	if (activatedUFS == UFS_WAY_TPMI_SYSFS)
+	{
+		MERIC_INFO << "; using TPMI SYSFS\n";
+
+		std::ofstream file;
+
+		for (int die = socket_min; die <= socket_max; ++die)
+		{
+			file.open("/sys/devices/system/cpu/intel_uncore_frequency/package_0" + std::to_string(die) + "_die_00/min_freq_khz");
+			if (file.is_open())
+			{
+				file << minFreq / 1000;
+				file.close();
+			}
+
+			file.open("/sys/devices/system/cpu/intel_uncore_frequency/package_0" + std::to_string(die) + "_die_00/max_freq_khz");
+			if (file.is_open())
+			{
+				file << maxFreq / 1000;
+				file.close();
+			}
+		}
+
+		clock_gettime(CLOCK_REALTIME, &stop_time);
+		MERIC_INFO << "MERIC uncore frequency changed in " << mutils::timeToDouble(stop_time - start_time) * 1000 << " ms\n";
+		return;
+	}
+
+#if (defined HAVE_MSR_SAFE || defined HAVE_MSR_CORE_H) && defined MSR_UNCORE_RATIO_LIMIT
+#ifdef HAVE_MSR_CORE_H
 	MERIC_INFO << "; using LIBMSR\n";
-	#else
+#else
 	MERIC_INFO << "; using MSR_SAFE\n";
-	#endif
+#endif
 	uint64_t MSR_UNCORE_RATIO_LIMIT_bits = ((minFreq/100000000) << MSR_UNCORE_RATIO_LIMIT_min_shift) + maxFreq/100000000;
 	for (int die=socket_min; die<=socket_max; die++)
 	{
 		write_msr(mapCoresToSocket[die][0], MSR_UNCORE_RATIO_LIMIT, MSR_UNCORE_RATIO_LIMIT_bits);
 	}
-	#elif defined HAVE_X86_ADAPT_H
+#elif defined HAVE_X86_ADAPT_H
 	MERIC_INFO << "; using X86ADAPT\n";
 	if (x86_adapt_lookup_ci_name(X86_ADAPT_DIE, "Intel_UNCORE_MAX_RATIO") < 0)
 	{
@@ -2424,14 +2626,14 @@ void Environment::uncoreFrequency(uint64_t maxFreq, uint64_t minFreq, int socket
 		if (x86_adapt_put_device(X86_ADAPT_DIE, die))
 			std::cerr << "X86ADAPT ERROR: error while closing file descriptor\n";
 	}
-	#elif defined HAVE_GEOPM_H
+#elif defined HAVE_GEOPM_H
 	MERIC_INFO << "; using GEOPM\n";
 	for (int die=socket_min; die<=socket_max; die++)
 	{
 		pio.write_control("MSR::UNCORE_RATIO_LIMIT:MIN_RATIO", pio.control_domain_type("MSR::UNCORE_RATIO_LIMIT:MIN_RATIO"), die, minFreq);
 		pio.write_control("MSR::UNCORE_RATIO_LIMIT:MAX_RATIO", pio.control_domain_type("MSR::UNCORE_RATIO_LIMIT:MAX_RATIO"), die, maxFreq);
 	}
-	#else
+#else
 	// SYS_JETSON
 	std::ofstream uncoreFile;
 	uncoreFile.open ("/sys/kernel/debug/clock/override.emc/rate");
@@ -2444,7 +2646,7 @@ void Environment::uncoreFrequency(uint64_t maxFreq, uint64_t minFreq, int socket
 		MERIC_INFO << "MERIC set uncore frequency to: "<< maxFreq << std::endl;
 	else
 		std::cerr << "MERIC ERROR: failed to write to /sys/kernel/debug/clock/override.emc/rate\n";
-	#endif
+#endif
 	clock_gettime(CLOCK_REALTIME, &stop_time);
 	MERIC_INFO << "MERIC uncore frequency changed in " << mutils::timeToDouble(stop_time - start_time)*1000 << " ms\n";
 #endif
@@ -2678,7 +2880,7 @@ void Environment::GPUfrequency(uint freqMEM, uint freqSM, int gpu)
 		freqSM = currentGPUSMFreq;
 	}
 	//no else branch - if the MEM frequency has changed, the SM frequency may not be available
-	if (freqSM > MEMit->second.front() || freqSM < MEMit->second.back())
+	if (freqSM < MEMit->second.front() || freqSM > MEMit->second.back())
 	{
 		std::cerr << "MERIC ERROR: GPU streaming multiprocessor frequency has not changed to invalid value: " << freqSM << " Hz\n";
 		std::cerr << MEMit->second.front() << " - " << MEMit->second.back() << std::endl;
@@ -2732,18 +2934,25 @@ void Environment::GPUfrequency(uint freqMEM, uint freqSM, int gpu)
 	{
 		for (int id=min; id<max; id++)
 		{
-			if (nvmlDeviceSetApplicationsClocks(NVML::getGPUHandle(id), freqMEM/1e6, freqSM/1e6) != NVML_SUCCESS)
-			{
-				std::cerr << "MERIC ERROR: NVML failed to set GPU frequency\n";
-			}
+			nvmlSetGPUClocks(NVML::getGPUHandle(id), freqMEM / 1e6, freqSM / 1e6);
 		}
 	}
 	else if (activatedGPUtuning == NVIDIA_SMI)
 	{
-		const std::string command = "sudo nvidia-smi -ac "+std::to_string(freqMEM/1000000)+","+std::to_string(freqSM/1000000);
+		const std::string memMHz = std::to_string(freqMEM / 1000000);
+		const std::string smMHz = std::to_string(freqSM / 1000000);
 		for (int id=min; id<max; id++)
 		{
-			system((command+" -i "+std::to_string(id)+" 2> /dev/null > /dev/null \n").c_str());
+			const std::string device = " -i " + std::to_string(id) + " 2> /dev/null > /dev/null \n";
+			// locked clocks (Volta or newer), applications clocks as a fallback for older GPUs
+			if (system(("sudo nvidia-smi -lgc " + smMHz + "," + smMHz + device).c_str()) == 0)
+			{
+				system(("sudo nvidia-smi -lmc " + memMHz + "," + memMHz + device).c_str());
+			}
+			else
+			{
+				system(("sudo nvidia-smi -ac " + memMHz + "," + smMHz + device).c_str());
+			}
 		}
 	}
 	#endif
@@ -2919,7 +3128,7 @@ void Environment::restoreSystemSettings(bool hardReset)
 	{
 		//DVFS_WAY activatedDVFS is not specified, because it requires the way how it was activated, which we may not know
 		usedDVFS = true;
-		activatedUFS = true;
+		activatedUFS = isUFSPossible();
 		usedUFS = true;
 		activatedPWRCAP = true;
 		usedPWRCAP = true;
@@ -2991,7 +3200,7 @@ void Environment::restoreSystemSettings(bool hardReset)
 		}
 	}
 
-	if (activatedUFS)
+	if (activatedUFS != UFS_WAY_NONE)
 	{
 		if(usedUFS)
 		{
@@ -3081,14 +3290,14 @@ void Environment::restoreSystemSettings(bool hardReset)
 		{
 			for (int id=0; id<NVML::getGPUsPerNode(); id++)
 			{
-				if (nvmlDeviceResetApplicationsClocks(NVML::getGPUHandle(id)) != NVML_SUCCESS)
-				{
-					std::cerr << "MERIC ERROR: NVML failed to reset GPU frequency\n";
-				}
+				nvmlResetGPUClocks(NVML::getGPUHandle(id));
 			}
 		}
 		else if (activatedGPUtuning == NVIDIA_SMI)
 		{
+			// not known which one was used to set the frequency
+			system("sudo nvidia-smi -rgc 2> /dev/null > /dev/null \n");
+			system("sudo nvidia-smi -rmc 2> /dev/null > /dev/null \n");
 			system("sudo nvidia-smi -rac 2> /dev/null > /dev/null \n");
 		}
 	}

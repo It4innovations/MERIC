@@ -9,22 +9,24 @@
 #include <functional>
 #include <numeric>
 
+#include <ctime>
+#include <exception>
+#include <fstream>
+#include <iomanip>
 #include <iostream>
 #include <sstream>
-#include <fstream>
-#include <ctime>
-#include <iomanip>
-#include <exception> 
 
+#include "../basis/sysfsutils.h"
+#include "../basis/utils.h"
+#include "../wrapper/davidewrapper.h"
+#include "../wrapper/e4wrapper.h"
 #include "../wrapper/environmentwrapper.h"
 #include "../wrapper/hdeemwrapper.h"
-#include "../wrapper/jetsonwrapper.h"
-#include "../wrapper/thunderwrapper.h"
-#include "../wrapper/davidewrapper.h"
 #include "../wrapper/hwmonwrapper.h"
-#include "../wrapper/raplwrapper.h"
+#include "../wrapper/jetsonwrapper.h"
 #include "../wrapper/nvmlwrapper.h"
-#include "../basis/utils.h"
+#include "../wrapper/raplwrapper.h"
+#include "../wrapper/thunderwrapper.h"
 
 namespace meric {
 
@@ -34,7 +36,8 @@ struct InfoStats { //infoAggregateStore
 };
 
 struct DetailedRegionStats { //aggregateStore
-	double energy[HDEEM::PROBE_NUMBER];											//TODO remove dependency on HDEEM !
+	double totalEnergy;
+	std::vector<double> energy;
 };
 
 struct DebugRegionStats {
@@ -106,7 +109,7 @@ protected:
 		for (std::string folderName : _name)
 		{
 			if (folderName != "")
-				mutils::createDir(outputDir + "/" + folderName);
+				sysfsutils::CreateDir(outputDir + "/" + folderName);
 		}
 		
 		std::vector<size_t> starts;

@@ -14,9 +14,11 @@ public:
 	void start(const std::string &region)
 	{
 		if (Meric::IGNORE)
+		{
 			return;
+		}
 
-		if (ignoreRegion(region))
+		if (ignoreRegion(region) || validateRegionName(region) == false)
 		{
 			#pragma omp master
 			{
@@ -60,7 +62,9 @@ public:
 	{
 		double regionRuntime = 0.0;
 		if (Meric::IGNORE)
+		{
 			return 0.0;
+		}
 
 		if (ignoreRegion(region))
 		{
@@ -74,7 +78,7 @@ public:
 		
 		#pragma omp master	//only master thread is allowed to work with the _stack
 		{
-			if (!_stack.size() || region != getRegionName(_stack.size(), _stack.back()))
+			if (!_stack.size() || region != getRegionName(_stack.back()))
 			{
 				std::cerr << "MERIC ERROR: corrupted instrumentation\n";
 				regionRuntime = -1.0;
@@ -86,18 +90,22 @@ public:
 			#pragma omp barrier
 		}
 		if (regionRuntime < 0.0)
+		{
 			return regionRuntime;
+		}
 
-		#pragma omp master
+#pragma omp master
 		{
 			MERIC_INFO << "region '" << region << "' stopping\n";
-			SocketsRegionParameters change = regionValue(currentState, getRegionName(_stack.size()-1, _stack.back()-1));
+			SocketsRegionParameters change = regionValue(currentState, getParentRegionName());
 			setRegionEnvironment(change);
 
 			regionRuntime = Meric::stop();
 			_stack.pop_back();
 			if (Meric::timeThreshold > regionRuntime)
-				ignoreRegions.push_back(region);
+			{
+				ignoreRegions.insert(region);
+			}
 		}
 		
 		if (OMPbarriers)
@@ -111,11 +119,13 @@ public:
 	{
 		double regionRuntime = 0.0;
 		if (Meric::IGNORE)
-			return 0.0;
-		
-		#pragma omp master	//only master thread is allowed to work with the _stack
 		{
-			if (!_stack.size() || stopRegionName != getRegionName(_stack.size(), _stack.back()))
+			return 0.0;
+		}
+
+#pragma omp master // only master thread is allowed to work with the _stack
+		{
+			if (!_stack.size() || stopRegionName != getRegionName(_stack.back()))
 			{
 				std::cerr << "MERIC ERROR: corrupted instrumentation\n";
 				regionRuntime = -1.0;
@@ -127,23 +137,30 @@ public:
 			#pragma omp barrier
 		}
 		if (regionRuntime < 0.0)
-			return regionRuntime;
-		
-		#pragma omp master
 		{
-			if (!ignoreRegion(startRegionName))
+			return regionRuntime;
+		}
+
+#pragma omp master
+		{
+			const bool validStartRegionName = validateRegionName(startRegionName);
+			if (!ignoreRegion(startRegionName) && validStartRegionName == true)
 			{
 				if (!ignoreRegion(stopRegionName))
+				{
 					MERIC_INFO << "region '" << stopRegionName << "' stopping and staring region '"  << startRegionName << "'\n";
+				}
 				else
+				{
 					MERIC_INFO << "starting region '"  << startRegionName << "'\n";
+				}
 				SocketsRegionParameters change = regionValue(currentState, startRegionName);
 				setRegionEnvironment(change);
 			}
 			else if (!ignoreRegion(stopRegionName))
 			{
 				MERIC_INFO << "region '" << stopRegionName << "' stopping\n";
-				SocketsRegionParameters change = regionValue(currentState, getRegionName(_stack.size()-1, _stack.back()-1));
+				SocketsRegionParameters change = regionValue(currentState, getParentRegionName());
 				setRegionEnvironment(change);
 			}
 
@@ -151,12 +168,16 @@ public:
 			{
 				regionRuntime = Meric::stop();
 				if (Meric::timeThreshold > regionRuntime)
-					ignoreRegions.push_back(stopRegionName);
+				{
+					ignoreRegions.insert(stopRegionName);
+				}
 			}
 			_stack.pop_back();
 
-			if (!ignoreRegion(startRegionName))
+			if (!ignoreRegion(startRegionName) && validStartRegionName)
+			{
 				Meric::start(startRegionName);
+			}
 			_stack.push_back(getRegionID(startRegionName));
 		}
 		

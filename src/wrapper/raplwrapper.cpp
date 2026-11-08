@@ -38,33 +38,41 @@ std::string RAPL::PLATFORM_POWER_LIMIT = "";
 std::string RAPL::POWER_LIMIT_TIMEWINDOW = "";
 
 const std::string RAPL::SUM_ENERGY_LABEL = "Energy consumption [J]";
-int RAPL::PROBE_NUMBER;
-std::vector<std::string> RAPL::vrSensorLabel;
 
 std::map<std::string, RAPL::SamplerDesc_t> RAPL::s_samplerDesc;
 std::vector<RAPL::SamplerDesc_t *>         RAPL::s_samplerById;
 
-std::chrono::nanoseconds RAPL::s_samplingPeriod(std::chrono::milliseconds(25));
-std::chrono::nanoseconds RAPL::s_overflowCheckPeriod(std::chrono::seconds(10));
+std::chrono::nanoseconds RAPL::s_defaultSamplePeriod(std::chrono::milliseconds(1000));
+std::chrono::nanoseconds RAPL::s_minSamplePeriod(std::chrono::milliseconds(10));
+std::chrono::nanoseconds RAPL::s_currentSamplePeriod(0);
 
-std::atomic<bool>                            RAPL::s_sampleStoreEnabled(false);
+std::atomic<bool> RAPL::s_sampleStoreEnabled(false);
 AsyncSampler<RAPL::Base::CounterRecord_t> RAPL::s_asyncSampler;
 
-template<typename T>
-double SampleEnergyToPower(const T &sample, uint64_t rangeMax, const T *pPrevSample) {
-    if(!pPrevSample)
-        return 0.0;
+template <typename T> double SampleEnergyToPower(const T &sample, uint64_t rangeMax, const T *pPrevSample)
+{
+	if (!pPrevSample)
+	{
+		return 0.0;
+	}
 
-    uint64_t value = (sample.value < pPrevSample->value) ? ((rangeMax - pPrevSample->value) + sample.value) : (sample.value - pPrevSample->value);
-    double dt = 1.0f / (double(sample.timestamp - pPrevSample->timestamp) * 1.0e-9);
+	uint64_t value = (sample.value < pPrevSample->value) ? ((rangeMax - pPrevSample->value) + sample.value) : (sample.value - pPrevSample->value);
+	double dt = 1.0f / (double(sample.timestamp - pPrevSample->timestamp) * 1.0e-9);
 
-    return double(value) * dt;
+	return double(value) * dt;
 };
 
-void RAPL::init(bool detailed)
+void RAPL::init(bool detailed, double sampleFreqHz)
 {
-    getImpl()->init(detailed);
-    initSamplers();
+	s_currentSamplePeriod = s_defaultSamplePeriod;
+
+	if (sampleFreqHz > 0.0)
+	{
+		s_currentSamplePeriod = std::chrono::nanoseconds(uint64_t(1.0e9 / sampleFreqHz));
+	}
+
+	getImpl()->init(detailed);
+	initSamplers();
 }
 
 void RAPL::close()
@@ -75,7 +83,6 @@ void RAPL::close()
 
 void RAPL::getCounterValues(CounterRecord_t &record)
 {
-    // getImpl()->getCounterValues(record);
     s_asyncSampler.Sample(&record);
 }
 
@@ -121,24 +128,20 @@ double RAPL::getUnit(std::string counter)
     return getImpl()->getUnit(counter);
 }
 
-void RAPL::start(timespec &time, double sampleFreqHz)
+void RAPL::start(timespec &time, bool storeSamples, double sampleFreqHz)
 {
-    s_sampleStoreEnabled.store(sampleFreqHz != 0.0);
+	if (sampleFreqHz > 0.0)
+	{
+		s_currentSamplePeriod = std::max(s_minSamplePeriod, std::chrono::nanoseconds(uint64_t(1.0e9 / sampleFreqHz)));
+		s_asyncSampler.SetPeriod(s_currentSamplePeriod);
+	}
 
-    if(sampleFreqHz != 0)
-    {
-        s_asyncSampler.SetFrequecy(sampleFreqHz);
-    }
-    else
-    {
-        s_asyncSampler.SetPeriod(s_overflowCheckPeriod);
-    }
+	s_sampleStoreEnabled.store(storeSamples);
 }
 
 void RAPL::stop(timespec &time)
 {
     s_sampleStoreEnabled.store(false);
-    s_asyncSampler.SetPeriod(s_overflowCheckPeriod);
 }
 
 void RAPL::initSamplers()
@@ -161,56 +164,59 @@ void RAPL::initSamplers()
 
                 return pLeft->fullName < pRight->fullName;
             });
-        
-        // NOTE: Simulates HDEEM Blade sensor, which doesn't exist in RAPL
-        vrSensorLabel.push_back("");
-        s_samplerById.push_back(nullptr);
-        
-        for(Base::CounterDesc_t *pCounterDesc: counters)
-        {
-            vrSensorLabel.push_back(pCounterDesc->fullName);
 
-            auto res = s_samplerDesc.insert(std::make_pair(pCounterDesc->fullName, SamplerDesc_t()));
-            res.first->second.pCounterDesc  = pCounterDesc;
-            res.first->second.lastValue     = 0;
+		// NOTE: Simulates HDEEM Blade sensor, which doesn't exist in RAPL
+		// vrSensorLabel.push_back("");
+		// s_samplerById.push_back(nullptr);
+
+		for (Base::CounterDesc_t *pCounterDesc : counters)
+		{
+			// vrSensorLabel.push_back(pCounterDesc->fullName);
+
+			auto res = s_samplerDesc.insert(std::make_pair(pCounterDesc->fullName, SamplerDesc_t()));
+			res.first->second.pCounterDesc = pCounterDesc;
+			res.first->second.lastValue = 0;
             res.first->second.overflowCount = 0;
 
             s_samplerById.push_back(&res.first->second);
-        }
+		}
 
-        PROBE_NUMBER = s_samplerById.size();
-    }
+		// PROBE_NUMBER = s_samplerById.size();
+	}
 
-    s_asyncSampler.Start(s_overflowCheckPeriod, [](bool isSampling, CounterRecord_t *pRequest) {
-        for(auto &desc: s_samplerDesc)
-        {
-            timespec now;
-            clock_gettime(CLOCK_REALTIME, &now);
+	s_asyncSampler.Start(s_currentSamplePeriod,
+						 [](bool isSampling, CounterRecord_t *pRequest)
+						 {
+							 for (auto &desc : s_samplerDesc)
+							 {
+								 timespec now;
+								 clock_gettime(CLOCK_REALTIME, &now);
 
-            uint64_t value = getImpl()->getCounterValue(desc.second.pCounterDesc);
+								 uint64_t value = getImpl()->getCounterValue(desc.second.pCounterDesc);
 
-            if(isSampling && s_sampleStoreEnabled)
-            {
-                desc.second.samples.push_back({
-                    mutils::timeToNanoSec(now),
-                    value
-                });
-            }
+								 if (isSampling && s_sampleStoreEnabled)
+								 {
+									 desc.second.samples.push_back({mutils::timeToNanoSec(now), value});
+								 }
 
-            if(value < desc.second.lastValue)
-                desc.second.overflowCount++;
+								 if (value < desc.second.lastValue)
+								 {
+									 desc.second.overflowCount++;
+								 }
 
-            desc.second.lastValue = value;
-        }
+								 desc.second.lastValue = value;
+							 }
 
-        if(!pRequest)
-            return;
+							 if (!pRequest)
+							 {
+								 return;
+							 }
 
-        for(auto &desc: s_samplerDesc)
-        {
-            (*pRequest)[desc.first] = CounterValue_t(desc.second.lastValue, desc.second.overflowCount);
-        }
-    });
+							 for (auto &desc : s_samplerDesc)
+							 {
+								 (*pRequest)[desc.first] = CounterValue_t(desc.second.lastValue, desc.second.overflowCount);
+							 }
+						 });
 }
 
 void RAPL::closeSamplers()
@@ -218,6 +224,11 @@ void RAPL::closeSamplers()
     s_asyncSampler.Stop();
     s_samplerDesc.clear();
     s_samplerById.clear();
+
+	StreamStats stats;
+	s_asyncSampler.GetSampleStats(stats);
+	MERIC_INFO << "INFO: [RAPL/Sampling] Collected " << stats.GetCount() << " samples (MIN: " << stats.GetMin() << ", MAX: " << stats.GetMax()
+			   << ", AVG: " << stats.GetMean() << ") [s]" << std::endl;
 }
 
 int RAPL::getSamples()
@@ -241,51 +252,61 @@ void RAPL::getSamplesList(size_t sensorId, size_t first, size_t last, std::vecto
     }
 }
 
-std::string RAPL::getData(double startTime, double duration,
-    size_t *firstBlade, size_t *lastBlade, size_t *firstVR, size_t *lastVR,
-    double energy[], double minWatts[], double maxWatts[])
+std::string RAPL::getData(double startTime, double duration, SamplerRecord_t &record)
 {
-    uint64_t intervalStart = uint64_t(startTime * 1.0e9);
-    uint64_t intervalEnd   = intervalStart + uint64_t(duration * 1.0e9);
+	const uint64_t intervalStart = uint64_t(startTime * 1.0e9);
+	const uint64_t intervalEnd = intervalStart + uint64_t(duration * 1.0e9);
 
-    for(size_t i = 0; i < s_samplerById.size(); ++i)
-    {
-        energy[i]   = 0.0;
-        minWatts[i] = 0.0;
-        maxWatts[i] = 0.0;
-
-        if(!s_samplerById[i])
+	for (size_t i = 0; i < s_samplerById.size(); ++i)
+	{
+		if (!s_samplerById[i])
         {
             continue;
         }
 
-        const SamplerDesc_t &desc = *s_samplerById[i];
+		record.push_back(SamplerData_t());
 
-        auto startIt = std::lower_bound(desc.samples.begin(), desc.samples.end(), intervalStart,
-            [](const Sample_t &sample, uint64_t value) { return sample.timestamp < value; });
-        auto endIt = std::upper_bound(desc.samples.begin(), desc.samples.end(), intervalEnd,
-            [](uint64_t value, const Sample_t &sample) { return value < sample.timestamp; });
-        
-        energy[i]   = 0.0;
-        minWatts[i] = std::numeric_limits<double>::max();
-        maxWatts[i] = 0.0;
+		const SamplerDesc_t &desc = *s_samplerById[i];
+		SamplerData_t &data = record.back();
+		data.id = i;
+		data.name = desc.pCounterDesc->fullName;
+		data.energy = 0.0;
+		data.min = std::numeric_limits<double>::max();
+		data.max = 0.0;
 
-        for(auto it = startIt; it != endIt; ++it)
-        {
-            // double power = double(it->value) * desc.pCounterDesc->unit;
-            double power = SampleEnergyToPower(*it, desc.pCounterDesc->rangeMax, 
-                it != desc.samples.begin() ? (it - 1).base() : nullptr) * desc.pCounterDesc->unit;
-            energy[i] += power;
-            minWatts[i] = std::min(minWatts[i], power);
-            maxWatts[i] = std::max(maxWatts[i], power);
-        }
+		if (desc.pCounterDesc->isCumulative)
+		{
+			data.info.flags |= SourceInfo_t::FLAG_ACCUMULATIVE_BIT;
+		}
 
-        *firstVR = std::distance(desc.samples.begin(), startIt);
-        *lastVR  = std::distance(desc.samples.begin(), endIt);
-    }
+		auto startIt = std::lower_bound(desc.samples.begin(), desc.samples.end(), intervalStart,
+										[](const Sample_t &sample, uint64_t value) { return sample.timestamp < value; });
+		auto endIt = std::upper_bound(desc.samples.begin(), desc.samples.end(), intervalEnd,
+									  [](uint64_t value, const Sample_t &sample) { return value < sample.timestamp; });
 
-    *firstBlade = *lastBlade = 0;
-    return "";
+		if (startIt == desc.samples.begin() && startIt != endIt)
+		{
+			++startIt;
+		}
+
+		for (auto it = startIt; it != endIt; ++it)
+		{
+			double power = SampleEnergyToPower(*it, desc.pCounterDesc->rangeMax, (it - 1).base()) * desc.pCounterDesc->unit;
+			data.energy += power;
+			data.min = std::min(data.min, power);
+			data.max = std::max(data.max, power);
+		}
+
+		data.first = std::distance(desc.samples.begin(), startIt);
+		data.last = std::distance(desc.samples.begin(), endIt);
+
+		if (data.min > data.max)
+		{
+			data.min = data.max;
+		}
+	}
+
+	return "";
 }
 
 class RAPL_NONE : public RAPL::Base
@@ -300,13 +321,12 @@ public:
 
     virtual std::string summaryCounter() { return ""; }
     virtual std::string getSummaryCounterName() { return ""; }
-    virtual std::string getSourceLabel() { return ""; }
-    virtual std::string getCounterLabel(const std::string counter) { return ""; }
+	virtual std::string getSourceLabel() { return "RAPL"; }
+	virtual std::string getCounterLabel(const std::string counter) { return ""; }
 
-    virtual void getRatios(CounterRecord_t &start, CounterRecord_t &stop, 
-        double runtime, std::map<std::string, double> &ratios) {}
+	virtual void getRatios(CounterRecord_t &start, CounterRecord_t &stop, double runtime, std::map<std::string, double> &ratios) {}
 
-    virtual void initCountersUnits() {}
+	virtual void initCountersUnits() {}
     virtual double getUnit(std::string counter) { return 0.0; }
 
     static bool isAvailable() { return true; }
@@ -508,22 +528,26 @@ void RAPL_MSR::initCountersUnits()
     using namespace MSR_RAPL_COUNTERS_NS;
 
     if(!units.empty())
-        return; // Don't reinitialize units
+	{
+		return; // Don't reinitialize units
+	}
 
-    RAPL::PCKG_POWER_LIMIT       = RAPL_PCKG_POWER_LIMIT;
-    RAPL::RAM_POWER_LIMIT        = RAPL_RAM_POWER_LIMIT;
-    RAPL::PLATFORM_POWER_LIMIT   = RAPL_PLATFORM_POWER_LIMIT;
+	RAPL::PCKG_POWER_LIMIT = RAPL_PCKG_POWER_LIMIT;
+	RAPL::RAM_POWER_LIMIT = RAPL_RAM_POWER_LIMIT;
+	RAPL::PLATFORM_POWER_LIMIT = RAPL_PLATFORM_POWER_LIMIT;
     RAPL::POWER_LIMIT_TIMEWINDOW = RAPL_POWER_LIMIT_TIMEWINDOW;
 
     uint64_t MSR_RAPL_POWER_UNIT_bits = 0;
     read_msr(0, MSR_RAPL_POWER_UNIT, &MSR_RAPL_POWER_UNIT_bits);
 
     if(MSR_RAPL_POWER_UNIT_bits == 0)
-        return;
+	{
+		return;
+	}
 
-    units[RAPL_PCKG_POWER_LIMIT]     = 1.0 / pow(2, (MSR_RAPL_POWER_UNIT_bits & MSR_RAPL_POWER_UNIT_power_mask));
-    units[RAPL_RAM_POWER_LIMIT]      = units[RAPL_PCKG_POWER_LIMIT];
-    units[RAPL_PLATFORM_POWER_LIMIT] = units[RAPL_PCKG_POWER_LIMIT];
+	units[RAPL_PCKG_POWER_LIMIT] = 1.0 / pow(2, (MSR_RAPL_POWER_UNIT_bits & MSR_RAPL_POWER_UNIT_power_mask));
+	units[RAPL_RAM_POWER_LIMIT] = units[RAPL_PCKG_POWER_LIMIT];
+	units[RAPL_PLATFORM_POWER_LIMIT] = units[RAPL_PCKG_POWER_LIMIT];
 
     units[RAPL_POWER_LIMIT_TIMEWINDOW]   = 1.0 / pow(2, ((MSR_RAPL_POWER_UNIT_bits & MSR_RAPL_POWER_UNIT_time_mask) >> MSR_RAPL_POWER_UNIT_time_shift));
     units[MSR_COUNTERS::RAPL_PKG_ACTIVE] = units[RAPL_POWER_LIMIT_TIMEWINDOW];
@@ -567,9 +591,10 @@ RAPL_MSR::RawCounterValue_t RAPL_MSR::getCounterValue(Base::CounterDesc_t *pCoun
 
     uint64_t value = 0;
     if(!pDesc || read_msr(pDesc->cpuid, pDesc->reg_address, &value) != 0)
-        return 0;
-
-    return (value & MSR_ANYDOMAIN_ENERGY_STATUS_mask);
+	{
+		return 0;
+	}
+	return (value & MSR_ANYDOMAIN_ENERGY_STATUS_mask);
 }
 
 bool RAPL_MSR::isAvailable()
@@ -596,10 +621,12 @@ double RAPL_MSR::getCounterUnit(const std::string &name)
         read_msr(0, MSR_RAPL_POWER_UNIT, &MSR_RAPL_POWER_UNIT_bits);
 
         if(MSR_RAPL_POWER_UNIT_bits != 0)
-            return 1.0 / pow(2, ((MSR_RAPL_POWER_UNIT_bits & MSR_RAPL_POWER_UNIT_energy_mask) >> MSR_RAPL_POWER_UNIT_energy_shift));
-    }
+		{
+			return 1.0 / pow(2, ((MSR_RAPL_POWER_UNIT_bits & MSR_RAPL_POWER_UNIT_energy_mask) >> MSR_RAPL_POWER_UNIT_energy_shift));
+		}
+	}
 
-    return -1.0;
+	return -1.0;
 }
 
 #endif // RAPL_MSR
@@ -735,10 +762,9 @@ void RAPL_GEOPM::getCounterValues(CounterRecord_t &record)
 {
     for(const auto &desc: counterDesc)
     {
-        uint64_t value = geopm_signal_to_field(pio.read_signal(desc.second.name, 
-            pio.signal_domain_type(desc.second.name), desc.second.cpuid));
-        record[desc.first] = CounterValue_t(value & MSR_ANYDOMAIN_ENERGY_STATUS_mask);
-    }
+		uint64_t value = geopm_signal_to_field(pio.read_signal(desc.second.name, pio.signal_domain_type(desc.second.name), desc.second.cpuid));
+		record[desc.first] = CounterValue_t(value & MSR_ANYDOMAIN_ENERGY_STATUS_mask);
+	}
 }
 
 double RAPL_GEOPM::getResultValue(CounterValue_t start, CounterValue_t stop,
@@ -800,22 +826,26 @@ void RAPL_GEOPM::initCountersUnits()
     using namespace GEOPM_RAPL_COUNTERS;
 
     if(!units.empty())
-        return; // Don't reinitialize units
+	{
+		return; // Don't reinitialize units
+	}
 
-    RAPL::PCKG_POWER_LIMIT       = RAPL_PCKG_POWER_LIMIT;
-    RAPL::RAM_POWER_LIMIT        = RAPL_RAM_POWER_LIMIT;
-    RAPL::PLATFORM_POWER_LIMIT   = RAPL_PLATFORM_POWER_LIMIT;
+	RAPL::PCKG_POWER_LIMIT = RAPL_PCKG_POWER_LIMIT;
+	RAPL::RAM_POWER_LIMIT = RAPL_RAM_POWER_LIMIT;
+	RAPL::PLATFORM_POWER_LIMIT = RAPL_PLATFORM_POWER_LIMIT;
     RAPL::POWER_LIMIT_TIMEWINDOW = RAPL_POWER_LIMIT_TIMEWINDOW;
 
     uint64_t MSR_RAPL_POWER_UNIT_bits = 0;
     MSR_RAPL_POWER_UNIT_bits = geopm_signal_to_field(pio.read_signal("MSR::RAPL_POWER_UNIT#", pio.signal_domain_type("MSR::RAPL_POWER_UNIT#"), 0));
 
     if(MSR_RAPL_POWER_UNIT_bits == 0)
-        return;
+	{
+		return;
+	}
 
-    units[RAPL_PCKG_POWER_LIMIT]     = 1.0 / pow(2, (MSR_RAPL_POWER_UNIT_bits & MSR_RAPL_POWER_UNIT_power_mask));
-    units[RAPL_RAM_POWER_LIMIT]      = units[RAPL_PCKG_POWER_LIMIT];
-    units[RAPL_PLATFORM_POWER_LIMIT] = units[RAPL_PCKG_POWER_LIMIT];
+	units[RAPL_PCKG_POWER_LIMIT] = 1.0 / pow(2, (MSR_RAPL_POWER_UNIT_bits & MSR_RAPL_POWER_UNIT_power_mask));
+	units[RAPL_RAM_POWER_LIMIT] = units[RAPL_PCKG_POWER_LIMIT];
+	units[RAPL_PLATFORM_POWER_LIMIT] = units[RAPL_PCKG_POWER_LIMIT];
 
     units[RAPL_POWER_LIMIT_TIMEWINDOW]   = 1.0 / pow(2, ((MSR_RAPL_POWER_UNIT_bits & MSR_RAPL_POWER_UNIT_time_mask) >> MSR_RAPL_POWER_UNIT_time_shift));
     units[MSR_COUNTERS::RAPL_PKG_ACTIVE] = units[RAPL_POWER_LIMIT_TIMEWINDOW];
@@ -859,12 +889,13 @@ RAPL_GEOPM::RawCounterValue_t RAPL_GEOPM::getCounterValue(Base::CounterDesc_t *p
 
     uint64_t value = 0;
     if(!pDesc)
-        return 0;
+	{
+		return 0;
+	}
 
-    value = geopm_signal_to_field(pio.read_signal(desc.second.name, 
-        pio.signal_domain_type(desc.second.name), desc.second.cpuid));
+	value = geopm_signal_to_field(pio.read_signal(desc.second.name, pio.signal_domain_type(desc.second.name), desc.second.cpuid));
 
-    return (value & MSR_ANYDOMAIN_ENERGY_STATUS_mask);
+	return (value & MSR_ANYDOMAIN_ENERGY_STATUS_mask);
 }
 
 bool RAPL_GEOPM::isAvailable()
@@ -886,10 +917,12 @@ double RAPL_GEOPM::getCounterUnit(const std::string &name)
         MSR_RAPL_POWER_UNIT_bits = geopm_signal_to_field(pio.read_signal("MSR::RAPL_POWER_UNIT#", pio.signal_domain_type("MSR::RAPL_POWER_UNIT#"), 0));
 
         if(MSR_RAPL_POWER_UNIT_bits != 0)
-            return 1.0 / pow(2, ((MSR_RAPL_POWER_UNIT_bits & MSR_RAPL_POWER_UNIT_energy_mask) >> MSR_RAPL_POWER_UNIT_energy_shift));
-    }
+		{
+			return 1.0 / pow(2, ((MSR_RAPL_POWER_UNIT_bits & MSR_RAPL_POWER_UNIT_energy_mask) >> MSR_RAPL_POWER_UNIT_energy_shift));
+		}
+	}
 
-    return -1.0;
+	return -1.0;
 }
 
 #endif // RAPL_GEOPM
@@ -1125,9 +1158,10 @@ RAPL_SYSFS::RawCounterValue_t RAPL_SYSFS::getCounterValue(Base::CounterDesc_t *p
     uint64_t value = 0;
 
     if(!pDesc || !sysfsutils::ReadValue(pDesc->fs, value))
-        return 0;
-
-    return value;
+	{
+		return 0;
+	}
+	return value;
 }
 
 bool RAPL_SYSFS::isAvailable()
@@ -1205,10 +1239,10 @@ protected:
             close();
         }
 
-        bool open(uint32_t type, uint64_t config, int cpu)
-        {
-            perf_event_attr event_attrib;
-            std::memset(&event_attrib, 0, sizeof(perf_event_attr));
+		int open(uint32_t type, uint64_t config, int cpu)
+		{
+			perf_event_attr event_attrib;
+			std::memset(&event_attrib, 0, sizeof(perf_event_attr));
 
             event_attrib.type        = type;
             event_attrib.size        = sizeof(perf_event_attr);
@@ -1219,11 +1253,12 @@ protected:
             event_attrib.inherit     = 1;
 
             fd = syscall(__NR_perf_event_open, &event_attrib, pid_t(-1), cpu, int(-1), 0);
-            return (fd >= 0);
-        }
 
-        void close()
-        {
+			return (fd >= 0) ? 0 : errno;
+		}
+
+		void close()
+		{
             if(fd < 0)
             {
                 return;
@@ -1282,17 +1317,20 @@ void RAPL_PERF_EVENT::init(bool detailed)
             return true;
         }
 
-        if(!res.first->second.open(def.type, def.config, cpu))
-        {
-            std::cerr << "MERIC ERROR: Failed to open perf event" 
-                      << join(def.name.begin(), def.name.end(), std::string("/")) 
-                      << " (" << def.type << ":0x" << std::hex << def.config << std::dec << ")"
-                      << " for " << fullName << std::endl;
-            return false;
-        }
+		int status = res.first->second.open(def.type, def.config, cpu);
 
-        res.first->second.unit         = 1.0 / double(uint64_t(1) << 32);
-        res.first->second.label        = fullLabel;
+		if (status != 0)
+		{
+			MERIC_INFO << "MERIC ERROR: Failed to open (errno: " << status << ") perf event " << "\"" << def.label << "\"" << " (" << def.type << ":0x"
+					   << std::hex << def.config << std::dec << ")" << " for " << fullName << std::endl;
+
+			counterDesc.erase(res.first);
+
+			return false;
+		}
+
+		res.first->second.unit = 1.0 / double(uint64_t(1) << 32);
+		res.first->second.label = fullLabel;
         res.first->second.fullName     = fullName;
         res.first->second.rangeMax     = std::numeric_limits<uint64_t>::max();
         res.first->second.isCumulative = (def.flags & CounterDef_t::FLAG_ACCUMULATIVE_BIT) != 0;
@@ -1302,24 +1340,47 @@ void RAPL_PERF_EVENT::init(bool detailed)
 
     auto FindCounterByName = [&](CounterDef_t &def) {
         const std::string basePath = "/sys/bus/event_source/devices/";
-        if(def.name.size() < 2)
-        {
-            return true;
-        }
-        if(!sysfsutils::ReadValue(basePath + "/" + def.name[0] + "/type", def.type))
-        {
-            return false;
-        }
-        std::string event;
-        if(!sysfsutils::ReadValue(basePath + "/" + def.name[0] + "/events/" + def.name[1], event))
-        {
-            return false;
-        }
-        if(sscanf(event.c_str(), "event=%lx", &def.config) < 1)
-        {
-            return false;
-        }
-        return true;
+
+		if (def.names.size() == 0)
+		{
+			return true;
+		}
+
+		bool found = false;
+
+		sysfsutils::ScanTree(basePath, 3,
+							 [&def, &found](const std::string &name, const std::string &path)
+							 {
+								 if (def.names.count(name) == 0)
+								 {
+									 return;
+								 }
+
+								 std::vector<std::string> pathParts;
+								 explode(path, '/', std::back_inserter(pathParts));
+
+								 std::string typePath = join(pathParts.begin(), pathParts.end() - 2, std::string("/")) + "/type";
+
+								 if (!sysfsutils::ReadValue(typePath, def.type))
+								 {
+									 return;
+								 }
+
+								 std::string event;
+								 if (!sysfsutils::ReadValue(path, event))
+								 {
+									 return;
+								 }
+
+								 if (sscanf(event.c_str(), "event=%lx", &def.config) < 1)
+								 {
+									 return;
+								 }
+
+								 found = true;
+							 });
+
+		return found;
     };
 
     for(const auto &counterDef: counterDefs)
@@ -1331,26 +1392,28 @@ void RAPL_PERF_EVENT::init(bool detailed)
         }
 
         if(!detailed && ((counterDef.second.flags & CounterDef_t::FLAG_DETAILED_ONLY_BIT) != 0))
-            continue;
+		{
+			continue;
+		}
 
-        switch(def.domain)
-        {
-            case CounterDef_t::DOMAIN_PER_SOCKET:
-                for(int i = 0; i < Environment::SOCKETS_PER_NODE; ++i)
-                {
-                    OpenCounter(def, Environment::mapCoresToSocket[i][0], i, -1);
-                }
-                break;
-            case CounterDef_t::DOMAIN_PER_CORE:
-                for(int i = 0; i < Environment::SOCKETS_PER_NODE*Environment::CORES_PER_SOCKET; ++i)
-                {
-                    OpenCounter(def, i, i / Environment::CORES_PER_SOCKET, i % Environment::CORES_PER_SOCKET);
-                }
-                break;
-            default:
-                break;
-        }
-    }
+		switch (def.domain)
+		{
+		case CounterDef_t::DOMAIN_PER_SOCKET:
+			for (int i = 0; i < Environment::SOCKETS_PER_NODE; ++i)
+			{
+				OpenCounter(def, Environment::mapCoresToSocket[i][0], i, -1);
+			}
+			break;
+		case CounterDef_t::DOMAIN_PER_CORE:
+			for (int i = 0; i < Environment::SOCKETS_PER_NODE * Environment::CORES_PER_SOCKET; ++i)
+			{
+				OpenCounter(def, i, i / Environment::CORES_PER_SOCKET, i % Environment::CORES_PER_SOCKET);
+			}
+			break;
+		default:
+			break;
+		}
+	}
 
     for(auto it = counterDesc.begin(); it != counterDesc.end(); ++it)
     {
@@ -1507,6 +1570,13 @@ bool RAPL::isAvailable()
     }
     
     return false;
+}
+
+void RAPL::getSamplePeriodInfo(SamplePeriodInfo_t &info)
+{
+	info.min = s_minSamplePeriod.count();
+	info.initial = s_defaultSamplePeriod.count();
+	info.current = s_currentSamplePeriod.count();
 }
 
 RAPL::Base *RAPL::getImpl()

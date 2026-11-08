@@ -54,14 +54,28 @@
 
 namespace meric {
 
-enum mode { MODE_RUN, MODE_TIME, MODE_HDEEM_SAMPLES, MODE_HDEEM_COUNTERS, 
-	MODE_RAPL, MODE_JETSON, MODE_THUNDER, MODE_DAVIDE, MODE_NVML, MODE_ROCM, 
-	MODE_OCC, MODE_A64FX, MODE_HWMON };
+enum mode
+{
+	MODE_RUN,
+	MODE_TIME,
+	MODE_HDEEM_SAMPLES,
+	MODE_HDEEM_COUNTERS,
+	MODE_RAPL,
+	MODE_JETSON,
+	MODE_THUNDER,
+	MODE_DAVIDE,
+	MODE_NVML,
+	MODE_ROCM,
+	MODE_OCC,
+	MODE_A64FX,
+	MODE_HWMON,
+	MODE_PDU
+};
 
-static std::map <const std::string, mode> modeString = {
+static std::map<const std::string, mode> modeString = {
 	{"NONE", MODE_RUN},
 	{"TIME", MODE_TIME},
-	{"HDEEM", MODE_HDEEM_SAMPLES}, //default HDEEM
+	{"HDEEM", MODE_HDEEM_SAMPLES}, // default HDEEM
 	{"HDEEM-S", MODE_HDEEM_SAMPLES},
 	{"HDEEM-C", MODE_HDEEM_COUNTERS},
 	{"RAPL", MODE_RAPL},
@@ -72,6 +86,7 @@ static std::map <const std::string, mode> modeString = {
 	{"ROCM", MODE_ROCM},
 	{"OCC", MODE_OCC},
 	{"A64FX", MODE_A64FX},
+	{"PDU", MODE_PDU},
 	{"HWMON", MODE_HWMON},
 };
 
@@ -85,6 +100,14 @@ enum DVFS_WAY {
 	INT_CPUFREQ,   // DVFS possible under intel_cpufreq scaling driver
 	HWP,           // DVFS possible under active Intel Hardware Performance State
 	OTHER          // DVFS possible under another (unknown) scaling driver
+};
+
+enum UFS_WAY
+{
+	UFS_WAY_NONE = 0,
+	UFS_WAY_MSR,
+	UFS_WAY_TPMI_SYSFS,
+	UFS_WAY_JETSON_SYSFS,
 };
 
 enum GPU_TUNING_WAY {
@@ -209,6 +232,8 @@ public:
 	static std::string getScalingDriver();
 	static DVFS_WAY isDVFSpossible();
 	static DVFS_WAY activateDVFS(DVFS_WAY way = NO_DVFS);
+	static UFS_WAY isUFSPossible();
+	static UFS_WAY getPreferredUFSWay();
 	static bool isPWRCAPpossible();
 #if defined HAVE_NVML_H || defined HAVE_ROCM_SMI_ROCM_SMI_H
 	static void getGPUTuningMethod();
@@ -255,7 +280,7 @@ private:
 	static bool usedGPUDVFS;
 	static bool usedGPUPWRCAP;
 	static DVFS_WAY activatedDVFS;
-	static bool activatedUFS;
+	static UFS_WAY activatedUFS;
 	static bool activatedPWRCAP;
 	static GPU_TUNING_WAY activatedGPUtuning;
 	
@@ -265,24 +290,7 @@ private:
 
 
 struct SocketsRegionParameters {
-	RegionParameters socket [2];	//TODO remove this constant
-/*
-	RegionParameters * socket;
-
-	SocketsRegionParameters()
-	{
-		if (Environment::CORES_PER_SOCKET == 0)
-		{
-			Environment::initHWSizes();
-		}
-		socket = (RegionParameters*) malloc (sizeof(RegionParameters) * Environment::CORES_PER_SOCKET);
-	}
-	
-	~SocketsRegionParameters()
-	{
-		free(socket);
-	}
-*/
+	std::vector<RegionParameters> socket;
 };
 
 

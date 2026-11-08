@@ -23,6 +23,7 @@
 #include <sys/ioctl.h>
 #include <sys/syscall.h>
 
+#include "basewrapper.h"
 #include "counters.h"
 #include "environmentwrapper.h"
 

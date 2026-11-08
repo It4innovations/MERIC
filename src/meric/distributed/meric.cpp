@@ -73,20 +73,20 @@ DistributedMeric::DistributedMeric()
 			}
 			else
 			{
-				_storeList.push_back(new TimeEnergyStore(Meric::SAMPLES != 0.0, !_MPInodeRank));
+				_storeList.push_back(new TimeEnergyStore(Meric::SAMPLES, !_MPInodeRank));
 			}
 		}
 		else
 		{
 			if (Meric::AGGREGATE)
 			{
-				if (Meric::SAMPLES != 0.0)
+				if (Meric::SAMPLES)
 					std::cerr << "MERIC WARNING: HDEEM power samples are available in non-aggregate mode only\n";
 				_storeList.push_back(new SamplesAggregateStore<SamplesStore<HDEEM>>(_storingProcs, !_MPInodeRank));
 			}
 			else
 			{
-				_storeList.push_back(new SamplesStore<HDEEM>(Meric::SAMPLES != 0.0, !_MPInodeRank));
+				_storeList.push_back(new SamplesStore<HDEEM>(Meric::SAMPLES, !_MPInodeRank));
 			}
 		}
 	}
@@ -106,7 +106,7 @@ DistributedMeric::DistributedMeric()
 			}
 			else
 			{
-				_storeList.push_back(new TimeEnergyStore(Meric::SAMPLES != 0.0, !_MPInodeRank));
+				_storeList.push_back(new TimeEnergyStore(Meric::SAMPLES, !_MPInodeRank));
 			}
 		}
 		else
@@ -126,13 +126,25 @@ DistributedMeric::DistributedMeric()
 	{
 		if (Meric::AGGREGATE)
 		{
-			_storeList.push_back(new CountersAggregateStore<CountersStore<RAPL, RAPL::CounterValue_t, double>>(_storingProcs, !_MPInodeRank));
-			_storeList.push_back(new SamplesAggregateStore<SamplesStore<RAPL>>(_storingProcs, !_MPInodeRank));
+			if (Meric::SAMPLES)
+			{
+				_storeList.push_back(new SamplesAggregateStore<SamplesStore<RAPL>>(_storingProcs, !_MPInodeRank));
+			}
+			else
+			{
+				_storeList.push_back(new CountersAggregateStore<CountersStore<RAPL, RAPL::CounterValue_t, double>>(_storingProcs, !_MPInodeRank));
+			}
 		}
 		else
 		{
-			_storeList.push_back(new CountersStore<RAPL, RAPL::CounterValue_t, double>(!_MPInodeRank));
-			_storeList.push_back(new SamplesStore<RAPL>(Meric::SAMPLES != 0.0, !_MPInodeRank));
+			if (Meric::SAMPLES)
+			{
+				_storeList.push_back(new SamplesStore<RAPL>(Meric::SAMPLES, !_MPInodeRank));
+			}
+			else
+			{
+				_storeList.push_back(new CountersStore<RAPL, RAPL::CounterValue_t, double>(!_MPInodeRank));
+			}
 		}
 	}
 	else if (std::find(MONITORS.begin(), MONITORS.end(), MODE_OCC) != MONITORS.end())
@@ -151,16 +163,54 @@ DistributedMeric::DistributedMeric()
 	{
 		if (Meric::AGGREGATE)
 		{
-			_storeList.push_back(new CountersAggregateStore<CountersStore<NVML, unsigned long long, double>>(_storingProcs, !_MPInodeRank));
-			_storeList.push_back(new SamplesAggregateStore<SamplesStore<NVML>>(_storingProcs, !_MPInodeRank));
+			if (Meric::SAMPLES)
+			{
+				_storeList.push_back(new SamplesAggregateStore<SamplesStore<NVML>>(_storingProcs, !_MPInodeRank));
+			}
+			else
+			{
+				_storeList.push_back(new CountersAggregateStore<CountersStore<NVML, unsigned long long, double>>(_storingProcs, !_MPInodeRank));
+			}
 		}
 		else
 		{
-			_storeList.push_back(new CountersStore<NVML, unsigned long long, double>(!_MPInodeRank));
-			_storeList.push_back(new SamplesStore<NVML>(Meric::SAMPLES != 0.0, !_MPInodeRank));
+			if (Meric::SAMPLES)
+			{
+				_storeList.push_back(new SamplesStore<NVML>(Meric::SAMPLES, !_MPInodeRank));
+			}
+			else
+			{
+				_storeList.push_back(new CountersStore<NVML, unsigned long long, double>(!_MPInodeRank));
+			}
 		}
 	}
-	
+
+	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_PDU) != MONITORS.end())
+	{
+		if (Meric::AGGREGATE)
+		{
+			if (Meric::SAMPLES)
+			{
+				_storeList.push_back(new SamplesAggregateStore<SamplesStore<E4>>(_storingProcs, !_MPInodeRank));
+			}
+			else
+			{
+				_storeList.push_back(new CountersAggregateStore<CountersStore<E4, E4::CounterValue_t, double>>(_storingProcs, !_MPInodeRank));
+			}
+		}
+		else
+		{
+			if (Meric::SAMPLES)
+			{
+				_storeList.push_back(new SamplesStore<E4>(Meric::SAMPLES, !_MPInodeRank));
+			}
+			else
+			{
+				_storeList.push_back(new CountersStore<E4, E4::CounterValue_t, double>(!_MPInodeRank));
+			}
+		}
+	}
+
 	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_ROCM) != MONITORS.end())
 	{
 		if (Meric::AGGREGATE)
@@ -177,13 +227,25 @@ DistributedMeric::DistributedMeric()
 	{
 		if (Meric::AGGREGATE)
 		{
-			_storeList.push_back(new CountersAggregateStore<CountersStore<HWMON, HWMON::CounterValue_t, double>>(_storingProcs, !_MPInodeRank));
-			_storeList.push_back(new SamplesAggregateStore<SamplesStore<HWMON>>(_storingProcs, !_MPInodeRank));
+			if (Meric::SAMPLES)
+			{
+				_storeList.push_back(new SamplesAggregateStore<SamplesStore<HWMON>>(_storingProcs, !_MPInodeRank));
+			}
+			else
+			{
+				_storeList.push_back(new CountersAggregateStore<CountersStore<HWMON, HWMON::CounterValue_t, double>>(_storingProcs, !_MPInodeRank));
+			}
 		}
 		else
 		{
-			_storeList.push_back(new CountersStore<HWMON, HWMON::CounterValue_t, double>(!_MPInodeRank));
-			_storeList.push_back(new SamplesStore<HWMON>(Meric::SAMPLES != 0.0, !_MPInodeRank));
+			if (Meric::SAMPLES)
+			{
+				_storeList.push_back(new SamplesStore<HWMON>(Meric::SAMPLES, !_MPInodeRank));
+			}
+			else
+			{
+				_storeList.push_back(new CountersStore<HWMON, HWMON::CounterValue_t, double>(!_MPInodeRank));
+			}
 		}
 	}
 		
@@ -195,7 +257,7 @@ DistributedMeric::DistributedMeric()
 		}
 		else
 		{
-			_storeList.push_back(new SamplesStore<JETSON>(Meric::SAMPLES != 0.0, !_MPInodeRank));
+			_storeList.push_back(new SamplesStore<JETSON>(Meric::SAMPLES, !_MPInodeRank));
 		}
 	}
 	else if (std::find(MONITORS.begin(), MONITORS.end(), MODE_THUNDER) != MONITORS.end())
@@ -212,7 +274,7 @@ DistributedMeric::DistributedMeric()
 		}
 		else
 		{
-			_storeList.push_back(new SamplesStore<DAVIDE>(Meric::SAMPLES != 0.0, !_MPInodeRank));
+			_storeList.push_back(new SamplesStore<DAVIDE>(Meric::SAMPLES, !_MPInodeRank));
 		}
 	}
 	else if (std::find(MONITORS.begin(), MONITORS.end(), MODE_A64FX) != MONITORS.end())
@@ -286,9 +348,14 @@ DistributedMeric::DistributedMeric()
 		Environment::init(SYS_OTHER, defaultParameter, _MPInodeRank);
 	}
 
-	for (int socket=0; socket < Environment::SOCKETS_PER_NODE; socket++)
+	currentState.socket.assign(Environment::SOCKETS_PER_NODE, defaultParameter);
+
+	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_PDU) != MONITORS.end() && !_MPInodeRank)
 	{
-		currentState.socket[socket] = defaultParameter;
+#ifdef HAVE_E4_PDU // needed to distinct future pdus
+		E4::init(Meric::MERIC_E4MACHINE_TO_MONITOR, Meric::DETAILED, Meric::SAMPLING_FREQUENCY);
+		E4::start(_startTime, Meric::SAMPLES);
+#endif
 	}
 
 	m_pAffinityMap.reset(new meric::cpu_affinity_map::CPUAffinityMapDist_t<uint64_t>(
@@ -340,7 +407,7 @@ DistributedMeric::DistributedMeric()
 	{
 		A64FX::init();
 	}
-	
+
 	//wrappers must be initialized after meric instantiation
 	//RAPL + MSR wrappers expects that environment::init() was already called
 	if (Meric::COUNTERS == "perfevent" && !_MPInodeRank)
@@ -353,21 +420,21 @@ DistributedMeric::DistributedMeric()
 		PAPI::init();
 	}
 
-	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_RAPL) != MONITORS.end())
+	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_RAPL) != MONITORS.end() && !_MPInodeRank)
 	{
-		RAPL::init(Meric::DETAILED);
+		RAPL::init(Meric::DETAILED, Meric::SAMPLING_FREQUENCY);
 		RAPL::start(_startTime, Meric::SAMPLES);
 	}
 
-	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_HWMON) != MONITORS.end())
+	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_HWMON) != MONITORS.end() && !_MPInodeRank)
 	{
-		HWMON::init(Meric::DETAILED);
+		HWMON::init(Meric::DETAILED, Meric::SAMPLING_FREQUENCY);
 		HWMON::start(_startTime, Meric::SAMPLES);
 	}
 
-	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_NVML) != MONITORS.end())
+	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_NVML) != MONITORS.end() && !_MPInodeRank)
 	{
-		NVML::start(_startTime, Meric::SAMPLES);
+		NVML::start(_startTime, Meric::SAMPLES, Meric::SAMPLING_FREQUENCY);
 	}
 
 	if (!_MPInodeRank && std::find(MONITORS.begin(), MONITORS.end(), MODE_OCC) != MONITORS.end())
@@ -398,6 +465,12 @@ DistributedMeric::~DistributedMeric()
 	{
 		DAVIDE::close();
 	}
+	if (!_MPInodeRank && std::find(MONITORS.begin(), MONITORS.end(), MODE_PDU) != MONITORS.end())
+	{
+#ifdef HAVE_E4_PDU
+		E4::close();
+#endif
+	}
 	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_RAPL) != MONITORS.end())
 	{
 		RAPL::close();
@@ -405,6 +478,10 @@ DistributedMeric::~DistributedMeric()
 	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_NVML) != MONITORS.end())
 	{
 		NVML::close();
+	}
+	if (std::find(MONITORS.begin(), MONITORS.end(), MODE_HWMON) != MONITORS.end())
+	{
+		HWMON::close();
 	}
 
 	Environment::close();
