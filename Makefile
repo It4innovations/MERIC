@@ -20,7 +20,7 @@ all:
 	make install
 
 configure:
-	./waf configure --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)"
+	./waf configure --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --warnings
 
 install:
 	./waf build
@@ -30,18 +30,18 @@ i:
 	make install
 
 noopenmp:
-	./waf configure --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --noopenmp
+	./waf configure --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --noopenmp --warnings
 	make install
 
 debug:
 	make love
-	./waf configure --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --verbose
+	./waf configure --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --verbose --warnings
 	./waf build -v
 	./waf install -v
 
 scorep:
 	make love
-	./waf configure  --flag="-g" --scorep --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --verbose
+	./waf configure  --flag="-g" --scorep --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --verbose --warnings
 	./waf build -j 1 -v
 	./waf install -j 1 -v
 
@@ -49,7 +49,7 @@ fortran:
 	$(FC) -c include/meric_mod.F90 $(FORTFLAGS) include/ -o include/meric_mod.o
 
 sbi:
-	./waf configure --sbi --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)"
+	./waf configure --sbi --includes="$(INCLUDES_MERIC)" --libpaths="$(LIBPATH_MERIC)" --warnings
 	make install
 
 love:

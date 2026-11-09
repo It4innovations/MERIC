@@ -78,6 +78,9 @@ def configure(ctx):
 		ctx.env.CXXFLAGS[:] = [item for item in ctx.env.CXXFLAGS if not item.startswith("-O")]
 		ctx.env.append_unique("CXXFLAGS", ctx.options.flags.split( ))
 	ctx.env.append_unique("CXXFLAGS", [ "-std=c++11", "-fPIC"])
+	if not ctx.options.warnings:
+		ctx.env.append_unique("CXXFLAGS", [ "-w" ])
+		ctx.env.append_unique("FCFLAGS", [ "-w" ])
 	if (ctx.options.includes):
 		for path in ctx.options.includes.split():
 			if path[0] == '-':
@@ -587,6 +590,13 @@ def options(opt):
 		help="Compilation of MPI version without OpenMP"
 	)
 	
+	opt.add_option(
+		"--warnings",
+		action="store_true",
+		default=False,
+		help="Allow compiler warnings (suppressed by default)"
+	)
+
 	opt.add_option(
 		"--flags",
 		action="store",
